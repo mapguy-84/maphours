@@ -163,19 +163,23 @@ class TimeTracker(QObject):
             return
 
         old_key = self._project_key
-        was_running = self._state == TrackerState.RUNNING
-        if was_running:
-            self.pause()
-
         new_name = project_name or current_project_name()
-        if old_key and old_key.startswith("__unsaved__"):
+        first_save = bool(old_key and old_key.startswith("__unsaved__"))
+        # On Save As the time so far belongs to the original file. On a first
+        # save the running session simply continues under the new path.
+        restart = self._state == TrackerState.RUNNING and not first_save
+        if restart:
+            self._commit_running(ignore_minimum=True)
+            self._stop_timers()
+            self._state = TrackerState.PAUSED
+        if first_save:
             self._db.migrate_project_path(old_key, new_path, new_name)
         self._project_key = new_path
         self._project_name = new_name
         self._base_seconds = self._db.get_project_seconds(new_path)
-        self.time_updated.emit(self._base_seconds)
+        self.time_updated.emit(self.current_seconds())
         self.project_changed.emit(self._project_name)
-        if was_running:
+        if restart:
             self.start()
 
     def start(self):
@@ -306,14 +310,16 @@ class TimeTracker(QObject):
 
     # ── private helpers ───────────────────────────────────────────────────────
 
-    def _commit_running(self, effective_elapsed: int = None):
+    def _commit_running(
+        self, effective_elapsed: int = None, ignore_minimum: bool = False
+    ):
         elapsed = (
             self.running_elapsed_seconds()
             if effective_elapsed is None
             else max(0, int(effective_elapsed))
         )
         min_secs = max(0, int(getattr(self._cfg, "min_session_seconds", 0)))
-        if elapsed == 0 or elapsed < min_secs:
+        if elapsed == 0 or (elapsed < min_secs and not ignore_minimum):
             self._db.clear_active_session()
             self._session_start_ts = None
             self._session_start_iso = None

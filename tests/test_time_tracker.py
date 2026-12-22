@@ -915,3 +915,67 @@ def test_heartbeat_after_sleep_does_not_extend_recoverable_session(
     assert active is None
     assert 599 <= database.get_sessions()[0]["duration_seconds"] <= 601
     database.close()
+
+
+def test_first_save_keeps_the_running_session(qgis_application, tmp_path):
+    profile = str(tmp_path / "profile")
+    database, tracker = _real_tracker(tmp_path, min_session_seconds=60)
+    tracker._project_key = "__unsaved__:novo"
+    completed = []
+    tracker.session_completed.connect(completed.append)
+    tracker.start()
+    tracker._session_start_ts -= 50
+    tracker.on_project_saved("/projetos/novo.qgz", "Novo")
+
+    assert tracker.state == TrackerState.RUNNING
+    assert completed == []
+    active = database._conn.execute("SELECT project_path FROM active_session")
+    assert active.fetchone()[0] == normalize_project_path("/projetos/novo.qgz")
+    tracker._session_start_ts -= 50
+    tracker.stop()
+    assert 100 <= database.get_project_seconds("/projetos/novo.qgz") <= 101
+    assert len(database.get_sessions()) == 1
+    database.close()
+    PersistenceManager(profile).close()
+
+
+def test_save_as_records_short_time_on_the_original_file(
+    qgis_application, tmp_path
+):
+    database, tracker = _real_tracker(tmp_path, min_session_seconds=60)
+    tracker.start()
+    tracker._session_start_ts -= 50
+    tracker.on_project_saved("/projetos/copia.qgz", "Cópia")
+
+    assert tracker.state == TrackerState.RUNNING
+    assert 50 <= database.get_project_seconds("/projetos/safra.qgz") <= 51
+    assert tracker.current_seconds() <= 1
+    tracker.stop()
+    database.close()
+
+
+def test_database_error_during_recovery_keeps_session_for_retry(
+    tmp_path, monkeypatch
+):
+    profile = str(tmp_path / "profile")
+    database = PersistenceManager(profile)
+    database.begin_active_session("/projetos/safra.qgz", 0)
+    database._conn.execute(
+        "UPDATE active_session SET start_time='2026-07-23T10:00:00+00:00', "
+        "last_heartbeat='2026-07-23T10:05:00+00:00'"
+    )
+    database._conn.commit()
+    database.close()
+
+    def fail(*_args):
+        raise sqlite3.OperationalError("database is locked")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(PersistenceManager, "_add_daily_buckets", fail)
+        with pytest.raises(sqlite3.OperationalError):
+            PersistenceManager(profile)
+
+    recovered = PersistenceManager(profile)
+    assert recovered.get_project_seconds("/projetos/safra.qgz") == 300
+    assert recovered.get_recovery_errors() == []
+    recovered.close()

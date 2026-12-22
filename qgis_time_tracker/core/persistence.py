@@ -529,6 +529,12 @@ class PersistenceManager:
                     )
                     self._add_daily_buckets(pid, row["start_time"], elapsed)
                 self._conn.execute("DELETE FROM active_session WHERE id=1")
+        except sqlite3.Error:
+            # The record itself may be valid: keep it so the next start retries,
+            # instead of letting a new session overwrite it.
+            _LOG.exception("The active session was kept for a later recovery.")
+            self.close()
+            raise
         except Exception as exc:
             error_message = f"{type(exc).__name__}: {exc}"
             _LOG.exception(
@@ -555,6 +561,8 @@ class PersistenceManager:
                     "The failure could not be stored in recovery_errors either; "
                     "the active session was kept."
                 )
+                self.close()
+                raise
 
     # ── internal helpers ───────────────────────────────────────────────────────
 
@@ -841,6 +849,11 @@ class PersistenceManager:
                 "UPDATE projects SET total_seconds=?, counter_baseline=? "
                 "WHERE project_path=?",
                 (merged, old_baseline + new_baseline, new_path),
+            )
+            self._conn.execute(
+                "UPDATE active_session SET project_path=?, base_seconds=? "
+                "WHERE project_path=?",
+                (new_path, merged, old_path),
             )
             if old_id and new_id:
                 self._conn.execute(

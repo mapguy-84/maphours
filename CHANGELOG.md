@@ -4,7 +4,10 @@
 
 - Adicionada seleção entre inglês e português nas configurações, com inglês
   como idioma padrão.
-- Corrigida a contagem do período de suspensão do computador como trabalho.
+- Com o limite de inatividade ativo, a suspensão do computador não é mais contada
+  como trabalho além desse limite.
+- Salvar um projeto durante a contagem não descarta mais sessões curtas.
+- Uma falha do banco durante a recuperação preserva a sessão para nova tentativa.
 - Excluir uma sessão do projeto atual não traz mais o tempo de volta e passa a
   descontar os totais dos dias locais corretos.
 - O encerramento de sessões e todas as migrações passam a ser gravados por

@@ -14,7 +14,8 @@ about=Tracks working time separately for each QGIS project from a small toolbar.
     nothing is sent to external services.
 changelog=0.5.0
     - English and Portuguese interface
-    - Computer sleep is no longer counted as working time
+    - With the idle timeout enabled, computer sleep no longer counts beyond it
+    - Saving a project while tracking no longer discards short sessions
     - Deleting a session now updates project and daily totals correctly
     - Project titles are preserved
     - Opening a project no longer creates empty records
