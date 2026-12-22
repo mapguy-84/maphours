@@ -1,5 +1,5 @@
 """
-TimeTrackerPlugin – QGIS 4 / Qt 6 entry point.
+MapHoursPlugin – QGIS 4 / Qt 6 entry point.
 
 Qt 6 migration notes
 --------------------
@@ -122,7 +122,7 @@ class _WindowFilter(QObject):
 # ── plugin ────────────────────────────────────────────────────────────────────
 
 
-class TimeTrackerPlugin:
+class MapHoursPlugin:
 
     def __init__(self, iface):
         self._iface = iface
@@ -145,7 +145,7 @@ class TimeTrackerPlugin:
 
         # toolbar
         self._toolbar = self._iface.addToolBar(tr("MapHours", self._cfg.language))
-        self._toolbar.setObjectName("TimeTrackerToolBar")
+        self._toolbar.setObjectName("MapHoursToolBar")
         self._widget = TrackerWidget(self._tracker, self._db, self._cfg)
         self._toolbar.addWidget(self._widget)
         self._tracker.settings_changed.connect(self._retranslate_toolbar)

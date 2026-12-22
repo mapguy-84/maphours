@@ -37,9 +37,15 @@ The plugin adds a small toolbar to QGIS so you can start, pause, stop, inspect s
 
 ## Upgrading from Time Tracker
 
-MapHours was called Time Tracker up to version 0.4. The folder name
-(`qgis_time_tracker`), the database and the settings are unchanged, so existing
-history and preferences are kept.
+MapHours was called Time Tracker up to version 0.4, and version 0.5.0 still used the
+old folder name, `qgis_time_tracker`.
+
+1. In the plugin manager, uninstall the previous version.
+2. Install MapHours and restart QGIS.
+
+On the first start, MapHours copies the existing history to its own database and
+keeps your settings. The previous database is not changed. Do not keep both versions
+enabled: each one would track time in its own database.
 
 ## Compatibility
 
@@ -72,8 +78,7 @@ name are saved. User names and passwords are never stored.
 
 - Each QGIS window tracks its own time. If two windows are tracking at once, both
   periods are added to the totals.
-- All open windows must run version 0.5.0 or later. Older versions can still open
-  the database, but may duplicate sessions when used at the same time.
+- All open windows should run the same version of MapHours.
 - Projects in GeoPackage are covered by the automated tests. PostgreSQL and Oracle
   projects are supported but have not been tested against a real server.
 - With the idle timeout disabled, time while the computer sleeps may be counted.
@@ -82,14 +87,14 @@ name are saved. User names and passwords are never stored.
 
 ### Install from ZIP
 
-1. Create a ZIP containing the `qgis_time_tracker/` folder.
+1. Create a ZIP containing the `maphours/` folder.
 2. In QGIS, open `Plugins > Manage and Install Plugins > Install from ZIP`.
 3. Select the ZIP file.
 4. Install and enable the plugin.
 
 ### Manual install
 
-Copy `qgis_time_tracker/` into your QGIS plugins directory:
+Copy `maphours/` into your QGIS plugins directory:
 
 | OS | Default path |
 |---|---|
@@ -185,7 +190,7 @@ statistics window is open.
 All data is stored in a SQLite database under the QGIS profile directory:
 
 ```text
-{QGIS profile dir}/time_tracker/time_tracker.db
+{QGIS profile dir}/maphours/maphours.db
 ```
 
 The database schema includes:
@@ -258,7 +263,7 @@ Exports the same project-level fields plus nested session history for each proje
 
 Existing databases are upgraded automatically. Before changing an older schema,
 the plugin creates a backup beside the database using the name
-`time_tracker.db.bak-v<version>`. Project paths are normalized during migration
+`maphours.db.bak-v<version>`. Project paths are normalized during migration
 so equivalent paths do not create duplicate records, including case and
 separator differences on Windows.
 
@@ -280,4 +285,4 @@ ruff check .
 
 ## License
 
-See [qgis_time_tracker/LICENSE](qgis_time_tracker/LICENSE).
+See [maphours/LICENSE](maphours/LICENSE).

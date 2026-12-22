@@ -966,7 +966,7 @@ class StatsDialog(QDialog):
         path, _ = QFileDialog.getSaveFileName(
             self,
             self._t("Export CSV"),
-            os.path.expanduser("~/time_tracker.csv"),
+            os.path.expanduser("~/maphours.csv"),
             "CSV Files (*.csv)",
         )
         if not path:
@@ -985,7 +985,7 @@ class StatsDialog(QDialog):
         path, _ = QFileDialog.getSaveFileName(
             self,
             self._t("Export JSON"),
-            os.path.expanduser("~/time_tracker.json"),
+            os.path.expanduser("~/maphours.json"),
             "JSON Files (*.json)",
         )
         if not path:
