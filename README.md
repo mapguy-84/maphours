@@ -34,8 +34,18 @@ The plugin adds a small toolbar to QGIS so you can start, pause, stop, inspect s
 
 ## Compatibility
 
+The plugin declares support for QGIS 3.22 to 4.x (Qt 5 and Qt 6). The automated
+tests pass on:
 
-- The code includes Qt5/Qt6 compatibility paths and has been tested on both QGIS 3 and QGIS 4. However, compatibility has not yet been extensively validated across different environments and workflows.
+| QGIS | Qt | System |
+|---|---|---|
+| 3.40 | 5 | Linux |
+| 3.44 | 5 | Windows |
+| 4.2 | 6 | Windows |
+
+Other versions and macOS have not been tested. The plugin is marked as
+experimental, so enable `Show also experimental plugins` in the plugin manager
+settings if it is not listed.
 
 ## Privacy
 
@@ -43,7 +53,18 @@ All tracked data is stored locally in the user's QGIS profile directory.
 
 The plugin does not transmit, collect, upload, or share any tracking information with external services.
 
-## Installation 
+CSV and JSON exports include project names and full file paths. Review them before
+sharing.
+
+## Known limitations
+
+- Do not run the plugin in two QGIS windows that use the same profile: both write
+  to the same database and sessions may be duplicated.
+- Projects stored in GeoPackage or PostgreSQL have not been tested and may be
+  treated as unsaved projects.
+- After an automatic pause, tracking must be resumed manually.
+
+## Installation
 
 ### Install from ZIP
 
@@ -61,6 +82,9 @@ Copy `qgis_time_tracker/` into your QGIS plugins directory:
 | Linux | `~/.local/share/QGIS/QGIS3/profiles/default/python/plugins/` |
 | macOS | `~/Library/Application Support/QGIS/QGIS3/profiles/default/python/plugins/` |
 | Windows | `%APPDATA%\QGIS\QGIS3\profiles\default\python\plugins\` |
+
+For QGIS 4, replace `QGIS3` with `QGIS4`. If you use another profile, replace
+`default` with its name.
 
 Then restart QGIS and enable the plugin in `Plugins > Manage and Install Plugins`.
 
@@ -94,7 +118,8 @@ The settings dialog currently supports:
 - show daily progress bar in toolbar
 - confirm-before-reset preference
 - show project name in toolbar
-- interface language (`English` or `Português`), with English selected by default
+- interface language (`English` or `Português`), with English selected by default;
+  dates follow the selected language
 
 ![Settings dialog](assets/plugin_settings.png)
 
@@ -173,22 +198,20 @@ tracking record.
 
 ### CSV
 
-Exports project summary rows and session detail rows with:
+Exports one row per session, repeating the project fields. Projects without
+sessions have a single row with empty session columns:
 
-- `record_type`
 - `project_name`
 - `project_path`
 - `total_seconds`
 - `total_time_hms`
 - `session_count`
 - `last_accessed`
-- `session_id`
-- `start_time`
-- `end_time`
-- `duration_seconds`
-- `duration_hms`
-- `recovered`
-- `counts_toward_total`
+- `session_start`
+- `session_end`
+- `session_duration_seconds`
+- `session_recovered`
+- `session_counts_toward_total`
 
 ### JSON
 
@@ -215,6 +238,13 @@ bindings:
 
 ```bash
 python -m pytest
+```
+
+The development tools can be installed with `pip install -r requirements-dev.txt`.
+To check the code style, run:
+
+```bash
+ruff check .
 ```
 
 ## License

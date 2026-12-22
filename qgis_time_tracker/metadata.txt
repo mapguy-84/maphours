@@ -1,18 +1,27 @@
 [general]
 name=Time Tracker
-qgisMinimumVersion=3.4
+qgisMinimumVersion=3.22
 qgisMaximumVersion=4.99
-description=Track and persist time spent on each QGIS project independently.
-version=0.4.0
+description=Track time spent on each QGIS project, with idle detection, crash recovery, statistics and CSV/JSON export.
+version=0.5.0
 author=MapGuy
 email=mdelaneze@gmail.com
-about=Project-based time tracker with transactional SQLite migrations. Auto-saves
-    sessions, survives crashes, detects idle, supports auto-pause on focus loss,
-    and exports detailed history to CSV/JSON.
-tracker=
-repository=https://github.com/mdelaneze/qgis-time_tracker
-tags=time,project,productivity,
-homepage=
+about=Tracks working time separately for each QGIS project from a small toolbar.
+    Sessions are saved automatically and recovered after a crash. Includes idle
+    detection, optional auto-pause when QGIS loses focus, a daily goal, statistics
+    with an activity heatmap, and CSV/JSON export. Interface in English and
+    Portuguese. All data stays in a local SQLite database in the QGIS profile;
+    nothing is sent to external services.
+changelog=0.5.0
+    - English and Portuguese interface
+    - Computer sleep is no longer counted as working time
+    - Deleting a session now updates project and daily totals correctly
+    - Project titles are preserved
+    - Opening a project no longer creates empty records
+tracker=https://github.com/mapguy-84/qgis-time_tracker/issues
+repository=https://github.com/mapguy-84/qgis-time_tracker
+tags=time tracking,project,productivity,statistics
+homepage=https://github.com/mapguy-84/qgis-time_tracker
 category=Plugins
 icon=resources/clock.svg
 experimental=True

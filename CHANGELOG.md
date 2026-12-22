@@ -1,9 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 - Adicionada seleção entre inglês e português nas configurações, com inglês
   como idioma padrão.
+- Corrigida a contagem do período de suspensão do computador como trabalho.
+- Excluir uma sessão do projeto atual não traz mais o tempo de volta e passa a
+  descontar os totais dos dias locais corretos.
+- O encerramento de sessões e todas as migrações passam a ser gravados por
+  inteiro ou desfeitos por completo.
+- A divisão por dia respeita o horário de verão vigente na data da sessão.
+- O título do projeto não é mais substituído pelo nome do arquivo.
+- Abrir projetos com início automático não cria mais registros vazios.
+- Corrigidos o mapa de atividade ao atualizar e as confirmações com marcação HTML.
+- Versão mínima declarada do QGIS passa a ser a 3.22.
+- As datas seguem o idioma escolhido, com o formato ISO em inglês.
 
 ## 0.4.0
 

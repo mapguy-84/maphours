@@ -5,3 +5,6 @@ __pycache__/
 .coverage
 htmlcov/
 qgis_time_tracker.zip
+*.db
+*.db-*
+*.db.bak-*
