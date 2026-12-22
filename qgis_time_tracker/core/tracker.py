@@ -29,7 +29,7 @@ class TrackerState(Enum):
 # ── module-level helpers ───────────────────────────────────────────────────────
 
 
-def _current_project_name() -> str:
+def current_project_name() -> str:
     title = QgsProject.instance().title()
     if title:
         return title
@@ -132,7 +132,7 @@ class TimeTracker(QObject):
                 self._unsaved_key = f"__unsaved__:{uuid.uuid4().hex}"
             key = self._unsaved_key
         if key == self._project_key:
-            new_name = _current_project_name()
+            new_name = current_project_name()
             if new_name != self._project_name:
                 self._project_name = new_name
                 self.project_changed.emit(self._project_name)
@@ -143,7 +143,7 @@ class TimeTracker(QObject):
         self._stop_timers()
 
         self._project_key = key
-        self._project_name = _current_project_name()
+        self._project_name = current_project_name()
         self._base_seconds = self._db.get_project_seconds(key)
         self._state = TrackerState.STOPPED
         self._pause_reason = None
@@ -156,7 +156,7 @@ class TimeTracker(QObject):
         if allow_auto_start and self._cfg.auto_start_on_open:
             self.start()
 
-    def on_project_saved(self, new_path: str):
+    def on_project_saved(self, new_path: str, project_name: str = None):
         """Atualiza o projeto após salvar, sem transferir histórico em Salvar como."""
         new_path = normalize_project_path(new_path)
         if not new_path or new_path == self._project_key:
@@ -167,7 +167,7 @@ class TimeTracker(QObject):
         if was_running:
             self.pause()
 
-        new_name = _current_project_name()
+        new_name = project_name or current_project_name()
         if old_key and old_key.startswith("__unsaved__"):
             self._db.migrate_project_path(old_key, new_path, new_name)
         self._project_key = new_path
@@ -348,7 +348,11 @@ class TimeTracker(QObject):
             self.daily_updated.emit(self.today_seconds())
 
     def _heartbeat(self):
-        self._db.update_heartbeat()
+        # After sleep this may fire before the idle timer: never extend the
+        # recoverable session over an idle gap.
+        self._check_idle()
+        if self._state == TrackerState.RUNNING:
+            self._db.update_heartbeat()
 
     def _check_idle(self):
         timeout_secs = self._cfg.idle_timeout_minutes * 60

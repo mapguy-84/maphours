@@ -412,7 +412,7 @@ def test_save_as_does_not_move_history_from_saved_project(
     tracker = TimeTracker(database, _TrackerConfiguration())
     tracker._project_key = "/projetos/original.qgz"
     tracker._project_name = "Original"
-    monkeypatch.setattr(tracker_module, "_current_project_name", lambda: "Cópia")
+    monkeypatch.setattr(tracker_module, "current_project_name", lambda: "Cópia")
 
     tracker.on_project_saved("/projetos/copia.qgz")
 
@@ -823,3 +823,95 @@ def test_failed_migration_rolls_back_schema_changes(tmp_path, monkeypatch):
     migrated = PersistenceManager(profile)
     assert migrated.get_project_seconds("/projetos/safra.qgz") == 30
     migrated.close()
+
+
+def _plugin_following_project_signals(tracker):
+    from qgis.core import QgsProject
+
+    from qgis_time_tracker.time_tracker_plugin import TimeTrackerPlugin
+
+    plugin = TimeTrackerPlugin(None)
+    plugin._tracker = tracker
+    plugin._cfg = tracker._cfg
+    project = QgsProject.instance()
+    project.clear()
+    project.cleared.connect(plugin._on_cleared)
+    project.readProject.connect(plugin._on_read)
+    project.projectSaved.connect(plugin._on_saved)
+
+    def disconnect():
+        project.cleared.disconnect(plugin._on_cleared)
+        project.readProject.disconnect(plugin._on_read)
+        project.projectSaved.disconnect(plugin._on_saved)
+
+    return project, disconnect
+
+
+@pytest.mark.parametrize("extension", ["qgs", "qgz"])
+def test_failed_save_keeps_history_until_a_save_succeeds(
+    qgis_application, tmp_path, extension
+):
+    database, tracker = _real_tracker(tmp_path)
+    project, disconnect = _plugin_following_project_signals(tracker)
+    try:
+        tracker.load_project(force_new_unsaved=True)
+        unsaved_key = tracker.project_key
+        tracker.start()
+        tracker._session_start_ts -= 100
+        tracker.pause()
+
+        assert not project.write(str(tmp_path / "missing" / f"mapa.{extension}"))
+        qgis_application.processEvents()
+        assert tracker.project_key == unsaved_key
+        assert database.get_project_seconds(unsaved_key) >= 100
+
+        saved_path = str(tmp_path / f"mapa.{extension}")
+        assert project.write(saved_path)
+        qgis_application.processEvents()
+        assert tracker.project_key == normalize_project_path(saved_path)
+        assert database.get_project_seconds(saved_path) >= 100
+        assert database.get_project_seconds(unsaved_key) == 0
+    finally:
+        disconnect()
+        database.close()
+
+
+def test_save_followed_by_new_project_keeps_history(qgis_application, tmp_path):
+    database, tracker = _real_tracker(tmp_path)
+    project, disconnect = _plugin_following_project_signals(tracker)
+    try:
+        tracker.load_project(force_new_unsaved=True)
+        tracker.start()
+        tracker._session_start_ts -= 100
+        project.setTitle("Mapa da safra")
+        saved_path = str(tmp_path / "mapa.qgz")
+        assert project.write(saved_path)
+        project.clear()
+        qgis_application.processEvents()
+
+        records = database.get_all_projects()
+        assert [row["project_path"] for row in records] == [
+            normalize_project_path(saved_path)
+        ]
+        assert records[0]["project_name"] == "Mapa da safra"
+        assert records[0]["total_seconds"] >= 100
+        assert tracker.project_key.startswith("__unsaved__:")
+    finally:
+        disconnect()
+        database.close()
+
+
+def test_heartbeat_after_sleep_does_not_extend_recoverable_session(
+    qgis_application, tmp_path
+):
+    database, tracker = _real_tracker(tmp_path, idle_timeout_minutes=10)
+    tracker.start()
+    tracker._session_start_ts -= 8 * 3600
+    tracker._last_activity_ts -= 8 * 3600
+    tracker._heartbeat()
+
+    assert tracker.state == TrackerState.PAUSED
+    active = database._conn.execute("SELECT id FROM active_session").fetchone()
+    assert active is None
+    assert 599 <= database.get_sessions()[0]["duration_seconds"] <= 601
+    database.close()

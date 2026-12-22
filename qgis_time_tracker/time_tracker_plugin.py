@@ -20,9 +20,12 @@ unload()   → stop tracker (flush to DB), remove filters, disconnect signals,
 Project signals
 ---------------
 readProject  – fires after a .qgs/.qgz has been read.
-writeProject – fires after Save/Save-As; migrates apenas o projeto não salvo.
+projectSaved – fires during Save/Save-As; for .qgz it precedes the final file, so
+               the change is applied only once the file exists on disk.
 cleared      – fires when the user opens a new empty project.
 """
+
+import os
 
 from qgis.core import Qgis, QgsMessageLog, QgsProject
 from qgis.PyQt.QtCore import QEvent, QObject, QTimer
@@ -31,7 +34,7 @@ from qgis.PyQt.QtWidgets import QApplication
 from .core.persistence import PersistenceManager
 from .core.i18n import tr
 from .core.settings import TrackerSettings
-from .core.tracker import TimeTracker, TrackerState
+from .core.tracker import TimeTracker, TrackerState, current_project_name
 from .ui.toolbar_widget import TrackerWidget
 
 _LOG_TAG = "QGIS Time Tracker"
@@ -117,6 +120,7 @@ class TimeTrackerPlugin:
         self._cfg = None
         self._act_filter = None
         self._win_filter = None
+        self._pending_save = None
 
     # ── QGIS lifecycle ────────────────────────────────────────────────────────
 
@@ -146,7 +150,7 @@ class TimeTrackerPlugin:
         # project signals
         proj = QgsProject.instance()
         proj.readProject.connect(self._on_read)
-        proj.writeProject.connect(self._on_write)
+        proj.projectSaved.connect(self._on_saved)
         proj.cleared.connect(self._on_cleared)
 
         # load whatever project is already open (if plugin is activated mid-session)
@@ -189,6 +193,7 @@ class TimeTrackerPlugin:
 
     def unload(self):
         if self._tracker:
+            self._finish_save()
             self._tracker.stop()
 
         app = QApplication.instance()
@@ -205,7 +210,7 @@ class TimeTrackerPlugin:
         proj = QgsProject.instance()
         for sig, slot in [
             (proj.readProject, self._on_read),
-            (proj.writeProject, self._on_write),
+            (proj.projectSaved, self._on_saved),
             (proj.cleared, self._on_cleared),
         ]:
             try:
@@ -244,20 +249,31 @@ class TimeTrackerPlugin:
     # ── project signal handlers ───────────────────────────────────────────────
 
     def _on_read(self, doc=None):
+        self._finish_save()
         self._tracker.load_project()
 
-    def _on_write(self, doc=None):
+    def _on_saved(self):
         """
-        Called after every Save/Save-As.
-        If the tracker was following an __unsaved__ project that now has a
-        real path, migrate the accumulated time to the new key.
+        Remember the saved path and apply it when control returns to Qt.
+        Reading or clearing a project first also applies it, so saving and
+        immediately opening another project does not lose the change.
         """
         new_key = QgsProject.instance().absoluteFilePath()
         if not new_key:
             return
-        self._tracker.on_project_saved(new_key)
+        self._pending_save = (new_key, current_project_name())
+        QTimer.singleShot(0, self._finish_save)
+
+    def _finish_save(self):
+        pending, self._pending_save = self._pending_save, None
+        if pending is None or self._tracker is None:
+            return
+        path, name = pending
+        if os.path.isfile(path):
+            self._tracker.on_project_saved(path, name)
 
     def _on_cleared(self):
+        self._finish_save()
         if self._tracker.state != TrackerState.STOPPED:
             self._tracker.stop()
         self._tracker.load_project(force_new_unsaved=True, allow_auto_start=False)

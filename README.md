@@ -63,6 +63,7 @@ sharing.
 - Projects stored in GeoPackage or PostgreSQL have not been tested and may be
   treated as unsaved projects.
 - After an automatic pause, tracking must be resumed manually.
+- With the idle timeout disabled, time while the computer sleeps may be counted.
 
 ## Installation
 

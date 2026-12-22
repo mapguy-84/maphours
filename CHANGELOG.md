@@ -10,6 +10,7 @@
 - O encerramento de sessões e todas as migrações passam a ser gravados por
   inteiro ou desfeitos por completo.
 - A divisão por dia respeita o horário de verão vigente na data da sessão.
+- O histórico de um projeto novo só é transferido quando o arquivo é gravado.
 - O título do projeto não é mais substituído pelo nome do arquivo.
 - Abrir projetos com início automático não cria mais registros vazios.
 - Corrigidos o mapa de atividade ao atualizar e as confirmações com marcação HTML.
