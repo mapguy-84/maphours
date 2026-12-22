@@ -74,16 +74,19 @@ def _split_daily_seconds(start_time_iso: str, duration_seconds: int):
     if remaining == 0:
         return []
 
-    local_tz = datetime.now().astimezone().tzinfo
-    cursor = _parse_timestamp(start_time_iso).astimezone(local_tz)
+    # astimezone() without arguments applies the offset valid at each instant,
+    # so dates under a different daylight-saving offset are split correctly.
+    cursor = _parse_timestamp(start_time_iso).astimezone()
     buckets = []
     while remaining > 0:
         next_day = cursor.date() + timedelta(days=1)
-        midnight = datetime.combine(next_day, datetime.min.time(), tzinfo=local_tz)
+        midnight = datetime.combine(next_day, datetime.min.time()).astimezone()
         until_midnight = max(1, int(midnight.timestamp() - cursor.timestamp()))
         allocated = min(remaining, until_midnight)
         buckets.append((cursor.date().isoformat(), allocated))
-        cursor = datetime.fromtimestamp(cursor.timestamp() + allocated, tz=local_tz)
+        cursor = datetime.fromtimestamp(
+            cursor.timestamp() + allocated, tz=timezone.utc
+        ).astimezone()
         remaining -= allocated
     return buckets
 
@@ -223,8 +226,8 @@ class PersistenceManager:
         result = self._conn.execute("PRAGMA quick_check").fetchone()[0]
         if result != "ok":
             raise RuntimeError(
-                "O banco do Controle de Tempo falhou na verificação de integridade: "
-                f"{result}. Restaure o backup versionado antes de continuar."
+                "The Time Tracker database failed its integrity check: "
+                f"{result}. Restore the versioned backup before continuing."
             )
 
     # ── migrations ─────────────────────────────────────────────────────────────
@@ -240,13 +243,14 @@ class PersistenceManager:
         ]
         if current > self._SCHEMA_VERSION:
             raise RuntimeError(
-                "O banco do Controle de Tempo foi criado por uma versão mais nova "
-                f"(schema {current}; suportado: {self._SCHEMA_VERSION})."
+                "The Time Tracker database was created by a newer version "
+                f"(schema {current}; supported: {self._SCHEMA_VERSION})."
             )
 
         if current < 1:
             # v1 – back-fill daily_totals from existing sessions table
             try:
+                self._conn.execute("BEGIN IMMEDIATE")
                 rows = self._conn.execute(
                     "SELECT s.project_id, s.start_time, s.duration_seconds "
                     "FROM sessions s WHERE s.duration_seconds > 0"
@@ -270,6 +274,7 @@ class PersistenceManager:
         if current < 2:
             # v2 – ensure projects.created_at is never NULL (guard for old rows)
             try:
+                self._conn.execute("BEGIN IMMEDIATE")
                 self._conn.execute(
                     "UPDATE projects SET created_at=last_accessed "
                     "WHERE created_at IS NULL OR created_at=''"
@@ -284,6 +289,7 @@ class PersistenceManager:
         if current < 3:
             # v3 – permite zerar o contador sem apagar o histórico de sessões.
             try:
+                self._conn.execute("BEGIN IMMEDIATE")
                 columns = {
                     row["name"]
                     for row in self._conn.execute("PRAGMA table_info(sessions)")
@@ -303,6 +309,7 @@ class PersistenceManager:
         if current < 4:
             # v4 – recuperações após falha também respeitam a duração mínima.
             try:
+                self._conn.execute("BEGIN IMMEDIATE")
                 columns = {
                     row["name"]
                     for row in self._conn.execute("PRAGMA table_info(active_session)")
@@ -322,6 +329,7 @@ class PersistenceManager:
         if current < 5:
             # v5 – reconcilia resets feitos por versões que mantinham sessões.
             try:
+                self._conn.execute("BEGIN IMMEDIATE")
                 columns = {
                     row["name"]
                     for row in self._conn.execute("PRAGMA table_info(projects)")
@@ -355,6 +363,7 @@ class PersistenceManager:
 
     def _commit_migration(self, version: int, operation=None):
         try:
+            self._conn.execute("BEGIN IMMEDIATE")
             if operation is not None:
                 operation()
             self._conn.execute("UPDATE schema_version SET version=?", (version,))
@@ -523,7 +532,7 @@ class PersistenceManager:
         except Exception as exc:
             error_message = f"{type(exc).__name__}: {exc}"
             _LOG.exception(
-                "Não foi possível recuperar a sessão ativa de %s.",
+                "Could not recover the active session for %s.",
                 row["project_path"],
             )
             try:
@@ -543,8 +552,8 @@ class PersistenceManager:
                     self._conn.execute("DELETE FROM active_session WHERE id=1")
             except sqlite3.Error:
                 _LOG.exception(
-                    "Também não foi possível preservar a falha em recovery_errors; "
-                    "a sessão ativa foi mantida."
+                    "The failure could not be stored in recovery_errors either; "
+                    "the active session was kept."
                 )
 
     # ── internal helpers ───────────────────────────────────────────────────────
@@ -553,6 +562,7 @@ class PersistenceManager:
         self, project_path: str, project_name: str = None, commit: bool = True
     ):
         project_path = normalize_project_path(project_path)
+        explicit_name = project_name
         if not project_name:
             if project_path.startswith("__unsaved__"):
                 project_name = "Unsaved project"
@@ -568,9 +578,9 @@ class PersistenceManager:
             (project_path, project_name, _now(), _now()),
         )
         self._conn.execute(
-            "UPDATE projects SET project_name=?, last_accessed=? "
-            "WHERE project_path=?",
-            (project_name, _now(), project_path),
+            "UPDATE projects SET project_name=COALESCE(?, project_name), "
+            "last_accessed=? WHERE project_path=?",
+            (explicit_name or None, _now(), project_path),
         )
         if commit:
             self._conn.commit()
@@ -778,28 +788,30 @@ class PersistenceManager:
 
         project_id = row["project_id"]
         dur = row["duration_seconds"]
-        work_date = str(row["start_time"])[:10]
+        try:
+            buckets = _split_daily_seconds(row["start_time"], dur)
+        except ValueError:
+            buckets = [(str(row["start_time"])[:10], dur)]
 
-        self._conn.execute("DELETE FROM sessions WHERE id=?", (session_id,))
-
-        result = self._conn.execute(
-            "SELECT p.counter_baseline + COALESCE(SUM(s.duration_seconds), 0) AS total "
-            "FROM projects p LEFT JOIN sessions s "
-            "ON s.project_id=p.id AND s.counts_toward_total=1 WHERE p.id=?",
-            (project_id,),
-        ).fetchone()
-        self._conn.execute(
-            "UPDATE projects SET total_seconds=? WHERE id=?",
-            (int(result["total"]), project_id),
-        )
-
-        # Subtract from daily_totals (floor at 0)
-        self._conn.execute(
-            "UPDATE daily_totals SET day_seconds=MAX(0, day_seconds - ?) "
-            "WHERE work_date=? AND project_id=?",
-            (dur, work_date, project_id),
-        )
-        self._conn.commit()
+        with self._conn:
+            self._conn.execute("DELETE FROM sessions WHERE id=?", (session_id,))
+            result = self._conn.execute(
+                "SELECT p.counter_baseline + COALESCE(SUM(s.duration_seconds), 0) "
+                "AS total FROM projects p LEFT JOIN sessions s "
+                "ON s.project_id=p.id AND s.counts_toward_total=1 WHERE p.id=?",
+                (project_id,),
+            ).fetchone()
+            self._conn.execute(
+                "UPDATE projects SET total_seconds=? WHERE id=?",
+                (int(result["total"]), project_id),
+            )
+            # Use the same local-day split applied when the session was recorded.
+            for work_date, day_seconds in buckets:
+                self._conn.execute(
+                    "UPDATE daily_totals SET day_seconds=MAX(0, day_seconds - ?) "
+                    "WHERE work_date=? AND project_id=?",
+                    (day_seconds, work_date, project_id),
+                )
 
     def migrate_project_path(self, old_path: str, new_path: str, new_name: str = None):
         old_path = normalize_project_path(old_path)
@@ -884,13 +896,32 @@ class PersistenceManager:
         )
         self._conn.commit()
 
+    def set_active_base_seconds(self, base_seconds: int):
+        """Keep crash recovery consistent after the project total is edited."""
+        with self._conn:
+            self._conn.execute(
+                "UPDATE active_session SET base_seconds=? WHERE id=1",
+                (int(base_seconds),),
+            )
+
     def end_active_session(
-        self, project_path: str, start_time_iso: str, duration_seconds: int
+        self,
+        project_path: str,
+        start_time_iso: str,
+        duration_seconds: int,
+        total_seconds: int = None,
+        project_name: str = None,
     ):
+        """Record a finished session, its totals and the cleanup atomically."""
         project_path = normalize_project_path(project_path)
         with self._conn:
-            self._ensure_project(project_path, commit=False)
+            self._ensure_project(project_path, project_name, commit=False)
             pid = self._project_id(project_path)
+            if total_seconds is not None:
+                self._conn.execute(
+                    "UPDATE projects SET total_seconds=? WHERE id=?",
+                    (int(total_seconds), pid),
+                )
             if pid and duration_seconds > 0:
                 end_time = (
                     _parse_timestamp(start_time_iso)

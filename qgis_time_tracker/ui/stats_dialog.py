@@ -106,14 +106,15 @@ def _fmt_short(secs: int) -> str:
     return f"{m}m"
 
 
-def _display_datetime(value) -> str:
+def _display_datetime(value, language="en") -> str:
     if not value:
         return "—"
     try:
         parsed = datetime.fromisoformat(str(value))
         if parsed.tzinfo is not None:
             parsed = parsed.astimezone()
-        return parsed.strftime("%d/%m/%Y %H:%M:%S")
+        date_format = "%d/%m/%Y" if language == "pt" else "%Y-%m-%d"
+        return parsed.strftime(f"{date_format} %H:%M:%S")
     except (TypeError, ValueError):
         return str(value)
 
@@ -551,7 +552,7 @@ class StatsDialog(QDialog):
                 r,
                 1,
                 _SortItem(
-                    _display_datetime(s["start_time"]),
+                    _display_datetime(s["start_time"], self._language),
                     _datetime_sort_value(s["start_time"]),
                 ),
             )
@@ -588,35 +589,31 @@ class StatsDialog(QDialog):
         """Build a GitHub-style activity heatmap using coloured QLabel cells."""
         from datetime import date, timedelta
 
-        daily = {
-            row["work_date"]: row["total_seconds"]
-            for row in self._db.get_daily_totals(84)
-        }
+        # Replace the whole grid; nested layouts are not cleaned up by Qt.
+        outer = self._heat_container.layout()
+        if outer is None:
+            outer = QVBoxLayout(self._heat_container)
+            outer.setContentsMargins(0, 0, 0, 0)
+        while outer.count():
+            previous = outer.takeAt(0).widget()
+            if previous is not None:
+                previous.hide()
+                previous.setParent(None)
+                previous.deleteLater()
 
-        # Clear previous heatmap
-        old_lay = self._heat_container.layout()
-        if old_lay:
-            while old_lay.count():
-                item = old_lay.takeAt(0)
-                w = item.widget()
-                if w:
-                    w.deleteLater()
-            try:
-                import sip
-
-                sip.delete(old_lay)
-            except (ImportError, RuntimeError, TypeError):
-                # O Qt assume a propriedade do layout quando sip não está disponível.
-                pass
-
-        grid_lay = QHBoxLayout(self._heat_container)
+        grid = QWidget()
+        outer.addWidget(grid)
+        grid_lay = QHBoxLayout(grid)
         grid_lay.setContentsMargins(0, 0, 0, 0)
         grid_lay.setSpacing(2)
 
         today = date.today()
-        # Start on Monday 12 weeks ago
-        start = today - timedelta(weeks=12)
-        start -= timedelta(days=start.weekday())  # snap to Monday
+        # Twelve Monday-Sunday columns, including the current week
+        start = today - timedelta(days=today.weekday(), weeks=11)
+        daily = {
+            row["work_date"]: row["total_seconds"]
+            for row in self._db.get_daily_totals((today - start).days)
+        }
 
         current = start
         week_col = QVBoxLayout()
@@ -737,7 +734,7 @@ class StatsDialog(QDialog):
             r,
             4,
             _SortItem(
-                _display_datetime(p["last_accessed"]),
+                _display_datetime(p["last_accessed"], self._language),
                 _datetime_sort_value(p["last_accessed"]),
             ),
         )
@@ -767,7 +764,7 @@ class StatsDialog(QDialog):
                 r,
                 1,
                 _SortItem(
-                    _display_datetime(s["start_time"]),
+                    _display_datetime(s["start_time"], self._language),
                     _datetime_sort_value(s["start_time"]),
                 ),
             )
@@ -775,7 +772,7 @@ class StatsDialog(QDialog):
                 r,
                 2,
                 _SortItem(
-                    _display_datetime(s["end_time"]),
+                    _display_datetime(s["end_time"], self._language),
                     _datetime_sort_value(s["end_time"]),
                 ),
             )
@@ -914,7 +911,7 @@ class StatsDialog(QDialog):
                 self,
                 self._t("Reset project time"),
                 self._t(
-                    "Reset the accumulated time for:\n\n<b>{name}</b>\n\n"
+                    "Reset the accumulated time for:\n\n{name}\n\n"
                     "The project and sessions will be preserved as history. "
                     "Only the timer will be reset to 00:00:00.",
                     name=name,
@@ -954,9 +951,9 @@ class StatsDialog(QDialog):
             self,
             self._t("Delete project record"),
             self._t(
-                "Permanently delete the record for:\n\n<b>{name}</b>\n"
+                "Permanently delete the record for:\n\n{name}\n"
                 "Total time: {total}\nSessions: {sessions}\n\n"
-                "<b>All sessions will be removed. This action cannot be undone.</b>\n\n"
+                "All sessions will be removed. This action cannot be undone.\n\n"
                 "The QGIS project file will not be changed.",
                 name=project_name,
                 total=total_time,
@@ -987,7 +984,7 @@ class StatsDialog(QDialog):
             self,
             self._t("Delete session"),
             self._t(
-                "Delete this session?\n\nProject: <b>{project}</b>\n"
+                "Delete this session?\n\nProject: {project}\n"
                 "Started: {started}\nDuration: {duration}\n\n"
                 "The project total will be recalculated from the counted sessions.",
                 project=proj_name,

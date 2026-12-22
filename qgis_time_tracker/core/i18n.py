@@ -147,27 +147,27 @@ _PT = {
         "Este projeto está sendo registrado.\n\n"
         "Encerre a sessão antes de zerar o contador.",
     "Reset project time": "Zerar tempo do projeto",
-    "Reset the accumulated time for:\n\n<b>{name}</b>\n\n"
+    "Reset the accumulated time for:\n\n{name}\n\n"
     "The project and sessions will be preserved as history. "
     "Only the timer will be reset to 00:00:00.":
-        "Zerar o tempo acumulado de:\n\n<b>{name}</b>\n\n"
+        "Zerar o tempo acumulado de:\n\n{name}\n\n"
         "O projeto e as sessões serão preservados como histórico. "
         "Somente o contador será reiniciado em 00:00:00.",
     "This project is currently being tracked.\n\nEnd the session before deleting it.":
         "Este projeto está sendo registrado.\n\nEncerre a sessão antes de excluir.",
     "Delete project record": "Excluir registro do projeto",
-    "Permanently delete the record for:\n\n<b>{name}</b>\n"
+    "Permanently delete the record for:\n\n{name}\n"
     "Total time: {total}\nSessions: {sessions}\n\n"
-    "<b>All sessions will be removed. This action cannot be undone.</b>\n\n"
+    "All sessions will be removed. This action cannot be undone.\n\n"
     "The QGIS project file will not be changed.":
-        "Excluir permanentemente o registro de:\n\n<b>{name}</b>\n"
+        "Excluir permanentemente o registro de:\n\n{name}\n"
         "Tempo total: {total}\nSessões: {sessions}\n\n"
-        "<b>Todas as sessões serão removidas. Esta ação não pode ser desfeita.</b>\n\n"
+        "Todas as sessões serão removidas. Esta ação não pode ser desfeita.\n\n"
         "O arquivo do projeto QGIS não será alterado.",
-    "Delete this session?\n\nProject: <b>{project}</b>\nStarted: {started}\n"
+    "Delete this session?\n\nProject: {project}\nStarted: {started}\n"
     "Duration: {duration}\n\nThe project total will be recalculated from "
     "the counted sessions.":
-        "Excluir esta sessão?\n\nProjeto: <b>{project}</b>\nInício: {started}\n"
+        "Excluir esta sessão?\n\nProjeto: {project}\nInício: {started}\n"
         "Duração: {duration}\n\n"
         "O total do projeto será recalculado com as sessões contabilizadas.",
     "File saved to:\n{path}": "Arquivo salvo em:\n{path}",

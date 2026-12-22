@@ -116,7 +116,9 @@ class TimeTracker(QObject):
 
     # ── public API ────────────────────────────────────────────────────────────
 
-    def load_project(self, force_new_unsaved: bool = False):
+    def load_project(
+        self, force_new_unsaved: bool = False, allow_auto_start: bool = True
+    ):
         """
         Called when QGIS opens a project or the plugin initialises.
         Saves and stops the current session (if any), then loads the new
@@ -151,7 +153,7 @@ class TimeTracker(QObject):
         self.time_updated.emit(self._base_seconds)
         self.project_changed.emit(self._project_name)
 
-        if self._cfg.auto_start_on_open:
+        if allow_auto_start and self._cfg.auto_start_on_open:
             self.start()
 
     def on_project_saved(self, new_path: str):
@@ -255,15 +257,25 @@ class TimeTracker(QObject):
     def sync_base_seconds(self):
         """
         Re-read base_seconds from DB for the current project and refresh
-        the toolbar display. Only effective when STOPPED.
+        the toolbar display. A running session keeps its elapsed time.
         """
-        if self._state != TrackerState.STOPPED or not self._project_key:
+        if not self._project_key:
             return
         self._base_seconds = self._db.get_project_seconds(self._project_key)
-        self.time_updated.emit(self._base_seconds)
+        if self._state == TrackerState.RUNNING:
+            self._db.set_active_base_seconds(self._base_seconds)
+        self.time_updated.emit(self.current_seconds())
 
     def record_activity(self):
-        self._last_activity_ts = time.monotonic()
+        now = time.monotonic()
+        # After sleep, input may arrive before the idle timer fires. Evaluate the
+        # gap first; the shortest configurable timeout is one minute.
+        if (
+            self._state == TrackerState.RUNNING
+            and now - self._last_activity_ts >= 60
+        ):
+            self._check_idle()
+        self._last_activity_ts = now
 
     def current_seconds(self) -> int:
         if self._state == TrackerState.RUNNING and self._session_start_ts is not None:
@@ -301,24 +313,27 @@ class TimeTracker(QObject):
             else max(0, int(effective_elapsed))
         )
         min_secs = max(0, int(getattr(self._cfg, "min_session_seconds", 0)))
-        if elapsed < min_secs:
+        if elapsed == 0 or elapsed < min_secs:
             self._db.clear_active_session()
             self._session_start_ts = None
             self._session_start_iso = None
             self._daily_tick_count = 0
             return
 
-        self._base_seconds += elapsed
-        self._db.update_project_seconds(
-            self._project_key, self._base_seconds, self._project_name
+        total_seconds = self._base_seconds + elapsed
+        self._db.end_active_session(
+            self._project_key,
+            self._session_start_iso,
+            elapsed,
+            total_seconds,
+            self._project_name,
         )
-        self._db.end_active_session(self._project_key, self._session_start_iso, elapsed)
+        self._base_seconds = total_seconds
         self._session_start_ts = None
         self._session_start_iso = None
         self._daily_tick_count = 0
 
-        if elapsed > 0:
-            self.session_completed.emit(elapsed)
+        self.session_completed.emit(elapsed)
 
     def _stop_timers(self):
         self._display_timer.stop()

@@ -1,5 +1,8 @@
 import sqlite3
+import time as time_module
 from datetime import date, datetime, time, timedelta, timezone
+
+import pytest
 
 from qgis_time_tracker.core.persistence import PersistenceManager
 from qgis_time_tracker.core.persistence import (
@@ -296,10 +299,10 @@ class _TrackerDatabase:
         self.started.append(base_seconds)
         return "2026-07-23T12:00:00+00:00"
 
-    def update_project_seconds(self, project_path, seconds, project_name):
-        self.updated.append((project_path, seconds, project_name))
-
-    def end_active_session(self, project_path, started_at, seconds):
+    def end_active_session(
+        self, project_path, started_at, seconds, total_seconds, project_name
+    ):
+        self.updated.append((project_path, total_seconds, project_name))
         self.completed.append((project_path, started_at, seconds))
 
     def clear_active_session(self):
@@ -414,7 +417,7 @@ def test_save_as_does_not_move_history_from_saved_project(
     tracker.on_project_saved("/projetos/copia.qgz")
 
     assert database.migrations == []
-    assert tracker.project_key == "/projetos/copia.qgz"
+    assert tracker.project_key == normalize_project_path("/projetos/copia.qgz")
     assert tracker.project_name == "Cópia"
 
 
@@ -616,3 +619,207 @@ def test_plugin_lifecycle_removes_toolbar_filters_and_database(
     assert plugin._act_filter is None
     assert plugin._win_filter is None
     assert database.closed is True
+
+
+def _real_tracker(tmp_path, **options):
+    database = PersistenceManager(str(tmp_path / "profile"))
+    configuration = _TrackerConfiguration()
+    for name, value in options.items():
+        setattr(configuration, name, value)
+    tracker = TimeTracker(database, configuration)
+    tracker._project_key = "/projetos/safra.qgz"
+    tracker._project_name = "Título da safra"
+    return database, tracker
+
+
+def test_project_title_survives_session_end(qgis_application, tmp_path):
+    database, tracker = _real_tracker(tmp_path)
+    tracker.start()
+    tracker._session_start_ts -= 50
+    tracker.stop()
+
+    assert database.get_all_projects()[0]["project_name"] == "Título da safra"
+    database.close()
+
+
+def test_delete_session_updates_the_local_days_it_was_recorded_on(tmp_path):
+    database = PersistenceManager(str(tmp_path / "profile"))
+    local_tz = datetime.now().astimezone().tzinfo
+    for hour in (0, 12, 23):
+        start = datetime.combine(date.today(), time(hour, 59, 30), tzinfo=local_tz)
+        database.end_active_session(
+            "/projetos/safra.qgz", start.astimezone(timezone.utc).isoformat(), 90
+        )
+    for session in database.get_sessions():
+        database.delete_session(session["id"])
+
+    remaining = database._conn.execute("SELECT SUM(day_seconds) FROM daily_totals")
+    assert remaining.fetchone()[0] == 0
+    database.close()
+
+
+@pytest.mark.parametrize("running", [False, True])
+def test_deleted_time_does_not_return(qgis_application, tmp_path, running):
+    database, tracker = _real_tracker(tmp_path)
+    tracker.start()
+    tracker._session_start_ts -= 1000
+    tracker.pause()
+    if running:
+        tracker.start()
+
+    database.delete_session(database.get_sessions()[0]["id"])
+    tracker.sync_base_seconds()
+    if running:
+        active = database._conn.execute("SELECT base_seconds FROM active_session")
+        assert active.fetchone()[0] == 0
+    else:
+        assert tracker.current_seconds() == 0
+        tracker.start()
+    tracker._session_start_ts -= 10
+    tracker.stop()
+
+    assert 10 <= database.get_project_seconds("/projetos/safra.qgz") <= 12
+    database.close()
+
+
+def test_activity_after_sleep_does_not_count_the_gap(qgis_application, tmp_path):
+    database, tracker = _real_tracker(tmp_path, idle_timeout_minutes=10)
+    tracker.start()
+    tracker._session_start_ts -= 8 * 3600
+    tracker._last_activity_ts -= 8 * 3600
+    tracker.record_activity()
+
+    assert tracker.state == TrackerState.PAUSED
+    assert tracker.pause_reason == "idle"
+    assert 599 <= tracker.current_seconds() <= 601
+    database.close()
+
+
+def test_opening_project_does_not_create_phantom_records(
+    qgis_application, tmp_path
+):
+    from qgis.core import QgsProject
+
+    from qgis_time_tracker.time_tracker_plugin import TimeTrackerPlugin
+
+    database, tracker = _real_tracker(tmp_path, auto_start_on_open=True)
+    plugin = TimeTrackerPlugin(None)
+    plugin._tracker = tracker
+    plugin._cfg = tracker._cfg
+    project = QgsProject.instance()
+    project_path = str(tmp_path / "mapa.qgz")
+    assert project.write(project_path)
+    project.cleared.connect(plugin._on_cleared)
+    project.readProject.connect(plugin._on_read)
+    try:
+        assert project.read(project_path)
+        qgis_application.processEvents()
+        assert tracker.state == TrackerState.RUNNING
+        assert tracker.project_key == normalize_project_path(project_path)
+        assert database.get_all_projects() == []
+
+        project.clear()
+        assert tracker.state == TrackerState.STOPPED
+        qgis_application.processEvents()
+        assert tracker.state == TrackerState.RUNNING
+        assert tracker.project_key.startswith("__unsaved__:")
+    finally:
+        project.cleared.disconnect(plugin._on_cleared)
+        project.readProject.disconnect(plugin._on_read)
+        tracker.stop()
+        database.close()
+
+
+def test_heatmap_refresh_replaces_cells(qgis_application, tmp_path):
+    from qgis.PyQt.QtWidgets import QLabel
+
+    from qgis_time_tracker.ui.stats_dialog import StatsDialog
+
+    database = PersistenceManager(str(tmp_path / "profile"))
+    dialog = StatsDialog(database, settings=_TrackerConfiguration())
+    before = len(dialog._heat_container.findChildren(QLabel))
+    dialog._load_data()
+
+    assert len(dialog._heat_container.findChildren(QLabel)) == before
+    dialog.deleteLater()
+    database.close()
+
+
+def test_messages_are_plain_text_and_dates_follow_language():
+    from qgis_time_tracker.core.i18n import _PT
+    from qgis_time_tracker.ui.stats_dialog import _display_datetime
+
+    assert not any("<b>" in text for pair in _PT.items() for text in pair)
+    assert _display_datetime("2026-07-23T10:00:00", "en").startswith("2026-07-23")
+    assert _display_datetime("2026-07-23T10:00:00", "pt").startswith("23/07/2026")
+
+
+def test_session_end_is_atomic(qgis_application, tmp_path, monkeypatch):
+    database, tracker = _real_tracker(tmp_path)
+    tracker.start()
+    tracker._session_start_ts -= 100
+
+    def fail(*_args):
+        raise sqlite3.OperationalError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(database, "_add_daily_buckets", fail)
+        with pytest.raises(sqlite3.OperationalError):
+            tracker.pause()
+
+    assert database.get_project_seconds("/projetos/safra.qgz") == 0
+    assert database.get_sessions() == []
+    active = database._conn.execute("SELECT id FROM active_session").fetchone()
+    assert active is not None
+    assert tracker.state == TrackerState.RUNNING
+
+    tracker.stop()
+    assert 100 <= database.get_project_seconds("/projetos/safra.qgz") <= 101
+    assert len(database.get_sessions()) == 1
+    database.close()
+
+
+@pytest.mark.skipif(
+    not hasattr(time_module, "tzset"), reason="requires a configurable time zone"
+)
+def test_daily_split_uses_the_offset_of_the_session_date(monkeypatch):
+    try:
+        with monkeypatch.context() as patch:
+            patch.setenv("TZ", "America/New_York")
+            time_module.tzset()
+            summer = _split_daily_seconds("2026-07-23T03:30:00+00:00", 3600)
+            winter = _split_daily_seconds("2026-01-23T04:30:00+00:00", 3600)
+    finally:
+        time_module.tzset()
+
+    assert summer == [("2026-07-22", 1800), ("2026-07-23", 1800)]
+    assert winter == [("2026-01-22", 1800), ("2026-01-23", 1800)]
+
+
+def test_failed_migration_rolls_back_schema_changes(tmp_path, monkeypatch):
+    profile = str(tmp_path / "profile")
+    database = PersistenceManager(profile)
+    _record_session(database, "/projetos/safra.qgz", 30)
+    database._conn.execute("ALTER TABLE projects DROP COLUMN counter_baseline")
+    database._conn.execute("UPDATE schema_version SET version=4")
+    database._conn.commit()
+    database.close()
+
+    def fail(_self):
+        raise RuntimeError("interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(PersistenceManager, "_reconcile_legacy_project_totals", fail)
+        with pytest.raises(RuntimeError, match="interrupted"):
+            PersistenceManager(profile)
+
+    connection = sqlite3.connect(tmp_path / "profile" / "time_tracker.db")
+    columns = [row[1] for row in connection.execute("PRAGMA table_info(projects)")]
+    version = connection.execute("SELECT version FROM schema_version").fetchone()[0]
+    connection.close()
+    assert "counter_baseline" not in columns
+    assert version == 4
+
+    migrated = PersistenceManager(profile)
+    assert migrated.get_project_seconds("/projetos/safra.qgz") == 30
+    migrated.close()

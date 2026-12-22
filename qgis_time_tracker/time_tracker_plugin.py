@@ -25,7 +25,7 @@ cleared      – fires when the user opens a new empty project.
 """
 
 from qgis.core import Qgis, QgsMessageLog, QgsProject
-from qgis.PyQt.QtCore import QEvent, QObject
+from qgis.PyQt.QtCore import QEvent, QObject, QTimer
 from qgis.PyQt.QtWidgets import QApplication
 
 from .core.persistence import PersistenceManager
@@ -96,10 +96,10 @@ class _WindowFilter(QObject):
         self._cfg = settings
 
     def eventFilter(self, obj, event):
-        if self._cfg.pause_on_focus_loss:
-            if event.type() in self._DEACTIVATE:
-                if self._t.state == TrackerState.RUNNING:
-                    self._t.pause(reason="focus")
+        # Check the event type first: reading settings for every event is costly.
+        if event.type() in self._DEACTIVATE and self._cfg.pause_on_focus_loss:
+            if self._t.state == TrackerState.RUNNING:
+                self._t.pause(reason="focus")
         return False
 
 
@@ -131,6 +131,7 @@ class TimeTrackerPlugin:
         self._toolbar.setObjectName("TimeTrackerToolBar")
         self._widget = TrackerWidget(self._tracker, self._db, self._cfg)
         self._toolbar.addWidget(self._widget)
+        self._tracker.settings_changed.connect(self._retranslate_toolbar)
 
         # event filters
         app = QApplication.instance()
@@ -173,7 +174,7 @@ class TimeTrackerPlugin:
                 error=latest["error_message"],
             ),
             _LOG_TAG,
-            Qgis.Warning,
+            Qgis.MessageLevel.Warning,
         )
         try:
             self._iface.messageBar().pushWarning(
@@ -183,7 +184,7 @@ class TimeTrackerPlugin:
             QgsMessageLog.logMessage(
                 "The message bar was not available to display the warning.",
                 _LOG_TAG,
-                Qgis.Info,
+                Qgis.MessageLevel.Info,
             )
 
     def unload(self):
@@ -226,6 +227,10 @@ class TimeTrackerPlugin:
             self._db = None
         self._tracker = None
 
+    def _retranslate_toolbar(self):
+        if self._toolbar is not None:
+            self._toolbar.setWindowTitle(tr("Time Tracker", self._cfg.language))
+
     def open_tool(self):
         """Show and focus the Time Tracker toolbar."""
         if self._toolbar is None:
@@ -255,4 +260,17 @@ class TimeTrackerPlugin:
     def _on_cleared(self):
         if self._tracker.state != TrackerState.STOPPED:
             self._tracker.stop()
-        self._tracker.load_project(force_new_unsaved=True)
+        self._tracker.load_project(force_new_unsaved=True, allow_auto_start=False)
+        # QGIS also emits cleared() right before reading a project. Defer the
+        # start so opening a file does not record a spurious unsaved session.
+        key = self._tracker.project_key
+        QTimer.singleShot(0, lambda: self._auto_start_cleared_project(key))
+
+    def _auto_start_cleared_project(self, key):
+        if (
+            self._tracker is not None
+            and self._tracker.project_key == key
+            and self._tracker.state == TrackerState.STOPPED
+            and self._cfg.auto_start_on_open
+        ):
+            self._tracker.start()
