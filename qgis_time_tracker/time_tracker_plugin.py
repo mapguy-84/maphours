@@ -20,20 +20,30 @@ unload()   → stop tracker (flush to DB), remove filters, disconnect signals,
 Project signals
 ---------------
 readProject  – fires after a .qgs/.qgz has been read.
-writeProject – fires after Save/Save-As; migrates apenas o projeto não salvo.
+projectSaved – fires during Save/Save-As; for .qgz it precedes the final file, so
+               the change is applied only once the file exists on disk.
 cleared      – fires when the user opens a new empty project.
 """
 
-from qgis.core import Qgis, QgsMessageLog, QgsProject
-from qgis.PyQt.QtCore import QEvent, QObject
+import os
+
+from qgis.core import Qgis, QgsApplication, QgsMessageLog, QgsProject
+from qgis.PyQt.QtCore import QEvent, QObject, QTimer
 from qgis.PyQt.QtWidgets import QApplication
 
 from .core.persistence import PersistenceManager
+from .core.i18n import tr
+from .core.project_keys import is_storage_uri, normalize_project_path
 from .core.settings import TrackerSettings
-from .core.tracker import TimeTracker, TrackerState
+from .core.tracker import (
+    TimeTracker,
+    TrackerState,
+    current_project_name,
+    current_project_path,
+)
 from .ui.toolbar_widget import TrackerWidget
 
-_LOG_TAG = "QGIS Time Tracker"
+_LOG_TAG = "MapHours"
 
 # ── Qt5 / Qt6 event-type compat ───────────────────────────────────────────────
 
@@ -56,6 +66,13 @@ def _ev(*names):
         if t is not None:
             results.add(t)
     return frozenset(results)
+
+
+def _project_exists(path: str) -> bool:
+    if not is_storage_uri(path):
+        return os.path.isfile(path)
+    storage = QgsApplication.projectStorageRegistry().projectStorageFromUri(path)
+    return bool(storage and storage.readProjectStorageMetadata(path)[0])
 
 
 # ── event filters ─────────────────────────────────────────────────────────────
@@ -95,10 +112,10 @@ class _WindowFilter(QObject):
         self._cfg = settings
 
     def eventFilter(self, obj, event):
-        if self._cfg.pause_on_focus_loss:
-            if event.type() in self._DEACTIVATE:
-                if self._t.state == TrackerState.RUNNING:
-                    self._t.pause(reason="focus")
+        # Check the event type first: reading settings for every event is costly.
+        if event.type() in self._DEACTIVATE and self._cfg.pause_on_focus_loss:
+            if self._t.state == TrackerState.RUNNING:
+                self._t.pause(reason="focus")
         return False
 
 
@@ -116,6 +133,7 @@ class TimeTrackerPlugin:
         self._cfg = None
         self._act_filter = None
         self._win_filter = None
+        self._pending_save = None
 
     # ── QGIS lifecycle ────────────────────────────────────────────────────────
 
@@ -126,15 +144,16 @@ class TimeTrackerPlugin:
         self._tracker = TimeTracker(self._db, self._cfg)
 
         # toolbar
-        self._toolbar = self._iface.addToolBar("Controle de Tempo")
+        self._toolbar = self._iface.addToolBar(tr("MapHours", self._cfg.language))
         self._toolbar.setObjectName("TimeTrackerToolBar")
         self._widget = TrackerWidget(self._tracker, self._db, self._cfg)
         self._toolbar.addWidget(self._widget)
+        self._tracker.settings_changed.connect(self._retranslate_toolbar)
 
         # event filters
         app = QApplication.instance()
         if app is None:
-            raise RuntimeError("A aplicação Qt do QGIS não está disponível.")
+            raise RuntimeError("The QGIS Qt application is not available.")
         self._act_filter = _ActivityFilter(self._tracker)
         app.installEventFilter(self._act_filter)
 
@@ -144,7 +163,7 @@ class TimeTrackerPlugin:
         # project signals
         proj = QgsProject.instance()
         proj.readProject.connect(self._on_read)
-        proj.writeProject.connect(self._on_write)
+        proj.projectSaved.connect(self._on_saved)
         proj.cleared.connect(self._on_cleared)
 
         # load whatever project is already open (if plugin is activated mid-session)
@@ -156,26 +175,38 @@ class TimeTrackerPlugin:
             return
         latest = errors[-1]
         message = (
-            f"{len(errors)} sessão(ões) não puderam ser recuperadas e foram "
-            "preservadas para diagnóstico. Consulte o painel de mensagens do QGIS."
+            tr(
+                "{count} session(s) could not be recovered and were preserved for "
+                "diagnosis. See the QGIS message log.",
+                self._cfg.language,
+                count=len(errors),
+            )
         )
         QgsMessageLog.logMessage(
-            f"{message} Último projeto: {latest['project_path']}. "
-            f"Erro: {latest['error_message']}",
+            f"{message} "
+            + tr(
+                "Last project: {project}\nError: {error}",
+                self._cfg.language,
+                project=latest["project_path"],
+                error=latest["error_message"],
+            ),
             _LOG_TAG,
-            Qgis.Warning,
+            Qgis.MessageLevel.Warning,
         )
         try:
-            self._iface.messageBar().pushWarning("Controle de Tempo", message)
+            self._iface.messageBar().pushWarning(
+                tr("MapHours", self._cfg.language), message
+            )
         except (AttributeError, RuntimeError):
             QgsMessageLog.logMessage(
-                "A barra de mensagens não estava disponível para exibir o aviso.",
+                "The message bar was not available to display the warning.",
                 _LOG_TAG,
-                Qgis.Info,
+                Qgis.MessageLevel.Info,
             )
 
     def unload(self):
         if self._tracker:
+            self._finish_save()
             self._tracker.stop()
 
         app = QApplication.instance()
@@ -192,13 +223,13 @@ class TimeTrackerPlugin:
         proj = QgsProject.instance()
         for sig, slot in [
             (proj.readProject, self._on_read),
-            (proj.writeProject, self._on_write),
+            (proj.projectSaved, self._on_saved),
             (proj.cleared, self._on_cleared),
         ]:
             try:
                 sig.disconnect(slot)
             except (TypeError, RuntimeError):
-                # O sinal pode já ter sido destruído durante o encerramento do QGIS.
+                # The signal may already be gone while QGIS is closing.
                 continue
 
         if self._toolbar:
@@ -214,10 +245,14 @@ class TimeTrackerPlugin:
             self._db = None
         self._tracker = None
 
+    def _retranslate_toolbar(self):
+        if self._toolbar is not None:
+            self._toolbar.setWindowTitle(tr("MapHours", self._cfg.language))
+
     def open_tool(self):
-        """Exibe e destaca a barra do Controle de Tempo."""
+        """Show and focus the MapHours toolbar."""
         if self._toolbar is None:
-            raise RuntimeError("A barra do Controle de Tempo não foi inicializada.")
+            raise RuntimeError("The MapHours toolbar has not been initialized.")
         self._toolbar.show()
         self._toolbar.raise_()
         if self._widget is not None:
@@ -227,20 +262,47 @@ class TimeTrackerPlugin:
     # ── project signal handlers ───────────────────────────────────────────────
 
     def _on_read(self, doc=None):
+        self._finish_save()
         self._tracker.load_project()
 
-    def _on_write(self, doc=None):
+    def _on_saved(self):
         """
-        Called after every Save/Save-As.
-        If the tracker was following an __unsaved__ project that now has a
-        real path, migrate the accumulated time to the new key.
+        Remember the saved path and apply it when control returns to Qt.
+        Reading or clearing a project first also applies it, so saving and
+        immediately opening another project does not lose the change.
         """
-        new_key = QgsProject.instance().absoluteFilePath()
-        if not new_key:
+        new_key = current_project_path()
+        if (
+            not new_key
+            or normalize_project_path(new_key) == self._tracker.project_key
+        ):
             return
-        self._tracker.on_project_saved(new_key)
+        self._pending_save = (new_key, current_project_name())
+        QTimer.singleShot(0, self._finish_save)
+
+    def _finish_save(self):
+        pending, self._pending_save = self._pending_save, None
+        if pending is None or self._tracker is None:
+            return
+        path, name = pending
+        if _project_exists(path):
+            self._tracker.on_project_saved(path, name)
 
     def _on_cleared(self):
+        self._finish_save()
         if self._tracker.state != TrackerState.STOPPED:
             self._tracker.stop()
-        self._tracker.load_project(force_new_unsaved=True)
+        self._tracker.load_project(force_new_unsaved=True, allow_auto_start=False)
+        # QGIS also emits cleared() right before reading a project. Defer the
+        # start so opening a file does not record a spurious unsaved session.
+        key = self._tracker.project_key
+        QTimer.singleShot(0, lambda: self._auto_start_cleared_project(key))
+
+    def _auto_start_cleared_project(self, key):
+        if (
+            self._tracker is not None
+            and self._tracker.project_key == key
+            and self._tracker.state == TrackerState.STOPPED
+            and self._cfg.auto_start_on_open
+        ):
+            self._tracker.start()

@@ -2,13 +2,12 @@
 TimeTracker – three-state machine (STOPPED → RUNNING ⇄ PAUSED → STOPPED).
 
 
-Heartbeat (every 5 s): updates active_session.last_heartbeat so QGIS crashes
+Heartbeat (every 5 s): updates the running session record so QGIS crashes
 lose at most 5 s.  The heartbeat does NOT touch projects.total_seconds; that
 write is deferred to pause()/stop()/_commit_running() so the DB is not hammered
 every 5 s during long sessions.
 """
 
-import os
 import time
 import uuid
 from enum import Enum
@@ -16,7 +15,12 @@ from enum import Enum
 from qgis.core import QgsProject
 from qgis.PyQt.QtCore import QObject, QTimer, pyqtSignal
 
-from .persistence import normalize_project_path
+from .i18n import tr
+from .project_keys import (
+    is_storage_uri,
+    normalize_project_path,
+    project_name_from_key,
+)
 
 
 class TrackerState(Enum):
@@ -28,14 +32,22 @@ class TrackerState(Enum):
 # ── module-level helpers ───────────────────────────────────────────────────────
 
 
-def _current_project_name() -> str:
+def current_project_path() -> str:
+    """File path or storage URI of the open project; empty if never saved."""
+    project = QgsProject.instance()
+    path = project.absoluteFilePath()
+    if path:
+        return path
+    file_name = project.fileName()
+    return file_name if is_storage_uri(file_name) else ""
+
+
+def current_project_name() -> str:
     title = QgsProject.instance().title()
     if title:
         return title
-    path = QgsProject.instance().absoluteFilePath()
-    if path:
-        return os.path.splitext(os.path.basename(path))[0]
-    return "Projeto não salvo"
+    path = current_project_path()
+    return project_name_from_key(path) if path else tr("Unsaved project")
 
 
 # ── main class ─────────────────────────────────────────────────────────────────
@@ -55,6 +67,8 @@ class TimeTracker(QObject):
                               the session duration in seconds.
     daily_updated(int)      – emitted every minute while RUNNING with today's
                               total seconds across all projects; used by progress bar.
+    returned_from_idle()    – emitted once when activity returns after an idle
+                              pause and automatic resume is disabled.
     """
 
     time_updated = pyqtSignal(int)
@@ -63,6 +77,7 @@ class TimeTracker(QObject):
     settings_changed = pyqtSignal()
     session_completed = pyqtSignal(int)
     daily_updated = pyqtSignal(int)
+    returned_from_idle = pyqtSignal()
 
     # ── construction ──────────────────────────────────────────────────────────
 
@@ -79,6 +94,7 @@ class TimeTracker(QObject):
         self._project_name = None
         self._unsaved_key = None
         self._pause_reason = None
+        self._idle_return_notified = False
         self._daily_tick_count = 0  # counts 1-s ticks; emits daily_updated every 60
 
         self._display_timer = QTimer(self)
@@ -115,13 +131,15 @@ class TimeTracker(QObject):
 
     # ── public API ────────────────────────────────────────────────────────────
 
-    def load_project(self, force_new_unsaved: bool = False):
+    def load_project(
+        self, force_new_unsaved: bool = False, allow_auto_start: bool = True
+    ):
         """
         Called when QGIS opens a project or the plugin initialises.
         Saves and stops the current session (if any), then loads the new
         project's accumulated time.
         """
-        path = QgsProject.instance().absoluteFilePath()
+        path = current_project_path()
         if path:
             key = normalize_project_path(path)
         else:
@@ -129,7 +147,7 @@ class TimeTracker(QObject):
                 self._unsaved_key = f"__unsaved__:{uuid.uuid4().hex}"
             key = self._unsaved_key
         if key == self._project_key:
-            new_name = _current_project_name()
+            new_name = current_project_name()
             if new_name != self._project_name:
                 self._project_name = new_name
                 self.project_changed.emit(self._project_name)
@@ -140,7 +158,7 @@ class TimeTracker(QObject):
         self._stop_timers()
 
         self._project_key = key
-        self._project_name = _current_project_name()
+        self._project_name = current_project_name()
         self._base_seconds = self._db.get_project_seconds(key)
         self._state = TrackerState.STOPPED
         self._pause_reason = None
@@ -150,29 +168,33 @@ class TimeTracker(QObject):
         self.time_updated.emit(self._base_seconds)
         self.project_changed.emit(self._project_name)
 
-        if self._cfg.auto_start_on_open:
+        if allow_auto_start and self._cfg.auto_start_on_open:
             self.start()
 
-    def on_project_saved(self, new_path: str):
-        """Atualiza o projeto após salvar, sem transferir histórico em Salvar como."""
+    def on_project_saved(self, new_path: str, project_name: str = None):
+        """Follow the saved project; Save As does not move the existing history."""
         new_path = normalize_project_path(new_path)
         if not new_path or new_path == self._project_key:
             return
 
         old_key = self._project_key
-        was_running = self._state == TrackerState.RUNNING
-        if was_running:
-            self.pause()
-
-        new_name = _current_project_name()
-        if old_key and old_key.startswith("__unsaved__"):
+        new_name = project_name or current_project_name()
+        first_save = bool(old_key and old_key.startswith("__unsaved__"))
+        # On Save As the time so far belongs to the original file. On a first
+        # save the running session simply continues under the new path.
+        restart = self._state == TrackerState.RUNNING and not first_save
+        if restart:
+            self._commit_running(ignore_minimum=True)
+            self._stop_timers()
+            self._state = TrackerState.PAUSED
+        if first_save:
             self._db.migrate_project_path(old_key, new_path, new_name)
         self._project_key = new_path
         self._project_name = new_name
         self._base_seconds = self._db.get_project_seconds(new_path)
-        self.time_updated.emit(self._base_seconds)
+        self.time_updated.emit(self.current_seconds())
         self.project_changed.emit(self._project_name)
-        if was_running:
+        if restart:
             self.start()
 
     def start(self):
@@ -186,12 +208,12 @@ class TimeTracker(QObject):
         self._session_start_ts = now
         self._session_start_iso = self._db.begin_active_session(
             self._project_key,
-            self._base_seconds,
             max(0, int(getattr(self._cfg, "min_session_seconds", 0))),
         )
 
         self._state = TrackerState.RUNNING
         self._pause_reason = None
+        self._idle_return_notified = False
         self._display_timer.start()
         self._heartbeat_timer.start()
 
@@ -254,15 +276,39 @@ class TimeTracker(QObject):
     def sync_base_seconds(self):
         """
         Re-read base_seconds from DB for the current project and refresh
-        the toolbar display. Only effective when STOPPED.
+        the toolbar display. A running session keeps its elapsed time.
         """
-        if self._state != TrackerState.STOPPED or not self._project_key:
+        if not self._project_key:
             return
         self._base_seconds = self._db.get_project_seconds(self._project_key)
-        self.time_updated.emit(self._base_seconds)
+        self.time_updated.emit(self.current_seconds())
 
     def record_activity(self):
-        self._last_activity_ts = time.monotonic()
+        now = time.monotonic()
+        # After sleep, input may arrive before the idle timer fires. Evaluate the
+        # gap first; the shortest configurable timeout is one minute.
+        if (
+            self._state == TrackerState.RUNNING
+            and now - self._last_activity_ts >= 60
+        ):
+            self._check_idle()
+        self._last_activity_ts = now
+        if self._state == TrackerState.PAUSED and self._pause_reason == "idle":
+            self._on_idle_return()
+
+    def _on_idle_return(self):
+        if self._idle_return_notified:
+            return
+        if getattr(self._cfg, "auto_resume_after_idle", False):
+            self.start()
+        else:
+            self._idle_return_notified = True
+            self.returned_from_idle.emit()
+
+    def resume(self):
+        """Continue a paused session; ignored in any other state."""
+        if self._state == TrackerState.PAUSED:
+            self.start()
 
     def current_seconds(self) -> int:
         if self._state == TrackerState.RUNNING and self._session_start_ts is not None:
@@ -282,6 +328,23 @@ class TimeTracker(QObject):
             db_today += self._db.live_today_seconds(self._session_start_iso, elapsed)
         return db_today
 
+    def live_period_rows(self):
+        """Running session in the format of persistence.get_period_rows()."""
+        elapsed = self.running_elapsed_seconds()
+        if not elapsed or not self._session_start_iso:
+            return []
+        return [
+            {
+                "date": work_date,
+                "project_name": self._project_name,
+                "project_path": self._project_key,
+                "seconds": seconds,
+            }
+            for work_date, seconds in self._db.live_daily_seconds(
+                self._session_start_iso, elapsed
+            )
+        ]
+
     def current_week_seconds(self) -> int:
         total = self._db.get_current_week_seconds()
         elapsed = self.running_elapsed_seconds()
@@ -293,31 +356,33 @@ class TimeTracker(QObject):
 
     # ── private helpers ───────────────────────────────────────────────────────
 
-    def _commit_running(self, effective_elapsed: int = None):
+    def _commit_running(
+        self, effective_elapsed: int = None, ignore_minimum: bool = False
+    ):
         elapsed = (
             self.running_elapsed_seconds()
             if effective_elapsed is None
             else max(0, int(effective_elapsed))
         )
         min_secs = max(0, int(getattr(self._cfg, "min_session_seconds", 0)))
-        if elapsed < min_secs:
+        if elapsed == 0 or (elapsed < min_secs and not ignore_minimum):
             self._db.clear_active_session()
             self._session_start_ts = None
             self._session_start_iso = None
             self._daily_tick_count = 0
             return
 
-        self._base_seconds += elapsed
-        self._db.update_project_seconds(
-            self._project_key, self._base_seconds, self._project_name
+        self._base_seconds = self._db.end_active_session(
+            self._project_key,
+            self._session_start_iso,
+            elapsed,
+            self._project_name,
         )
-        self._db.end_active_session(self._project_key, self._session_start_iso, elapsed)
         self._session_start_ts = None
         self._session_start_iso = None
         self._daily_tick_count = 0
 
-        if elapsed > 0:
-            self.session_completed.emit(elapsed)
+        self.session_completed.emit(elapsed)
 
     def _stop_timers(self):
         self._display_timer.stop()
@@ -332,7 +397,11 @@ class TimeTracker(QObject):
             self.daily_updated.emit(self.today_seconds())
 
     def _heartbeat(self):
-        self._db.update_heartbeat()
+        # After sleep this may fire before the idle timer: never extend the
+        # recoverable session over an idle gap.
+        self._check_idle()
+        if self._state == TrackerState.RUNNING:
+            self._db.update_heartbeat()
 
     def _check_idle(self):
         timeout_secs = self._cfg.idle_timeout_minutes * 60

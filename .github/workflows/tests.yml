@@ -1,0 +1,33 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pipx run ruff==0.15.21 check .
+
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        qgis: ["3.22", "3.44", "4.4"]
+    name: QGIS ${{ matrix.qgis }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run tests
+        run: |
+          docker run --rm -v "$PWD:/plugin" -w /plugin \
+            -e QT_QPA_PLATFORM=offscreen \
+            -e PIP_BREAK_SYSTEM_PACKAGES=1 \
+            "qgis/qgis:${{ matrix.qgis }}" \
+            sh -c "python3 -m pip install --quiet --ignore-installed pytest==8.3.5 && python3 -m pytest"

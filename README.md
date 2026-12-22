@@ -1,6 +1,6 @@
-# QGIS Time Tracker Plugin
+# MapHours
 
-Track time per QGIS project with automatic persistence, crash recovery, session history, and exports.
+MapHours is a time tracking plugin for QGIS. It tracks time per project with automatic persistence, crash recovery, session history, and exports.
 
 The plugin adds a small toolbar to QGIS so you can start, pause, stop, inspect statistics, and configure tracking without leaving the main window.
 
@@ -8,7 +8,9 @@ The plugin adds a small toolbar to QGIS so you can start, pause, stop, inspect s
 
 ## What is implemented
 
-- Per-project time tracking with independent totals for each `.qgs` or `.qgz` project
+- Per-project time tracking with independent totals for each `.qgs` or `.qgz` project,
+  and for projects stored in GeoPackage, PostgreSQL or Oracle
+- Safe use of several QGIS windows with the same profile
 - Start, pause, resume, and stop controls in a dedicated toolbar
 - Automatic persistence in SQLite
 - Transactional SQLite migrations with versioned backups
@@ -17,7 +19,8 @@ The plugin adds a small toolbar to QGIS so you can start, pause, stop, inspect s
 - Tracking for unsaved projects, with migration to the real file path after the first save
 - Independent history after `Save As`
 - Optional auto-start when a project is opened
-- Optional auto-pause after inactivity
+- Optional auto-pause after inactivity, with a resume button or automatic resume
+- Report by period, project and day, with CSV export
 - Optional auto-pause when QGIS loses focus or is minimized
 - Minimum session duration enforced during normal use and crash recovery
 - Sessions spanning midnight split across local calendar days
@@ -28,13 +31,30 @@ The plugin adds a small toolbar to QGIS so you can start, pause, stop, inspect s
 - Project summaries and detailed sessions in CSV and JSON exports
 - Optional toolbar project name
 - Optional daily goal and toolbar progress bar
+- English and Portuguese interface, with English as the default
 - Accessible textual state for running and paused sessions
 - Keyboard shortcut: `Ctrl+Alt+T` to start/pause/resume
 
+## Upgrading from Time Tracker
+
+MapHours was called Time Tracker up to version 0.4. The folder name
+(`qgis_time_tracker`), the database and the settings are unchanged, so existing
+history and preferences are kept.
+
 ## Compatibility
 
+The plugin declares support for QGIS 3.22 to 4.x (Qt 5 and Qt 6). The automated
+tests pass on:
 
-- The code includes Qt5/Qt6 compatibility paths and has been tested on both QGIS 3 and QGIS 4. However, compatibility has not yet been extensively validated across different environments and workflows.
+| QGIS | Qt | System |
+|---|---|---|
+| 3.40 | 5 | Linux |
+| 3.44 | 5 | Windows |
+| 4.2 | 6 | Windows |
+
+Other versions and macOS have not been tested. The plugin is marked as
+experimental, so enable `Show also experimental plugins` in the plugin manager
+settings if it is not listed.
 
 ## Privacy
 
@@ -42,7 +62,23 @@ All tracked data is stored locally in the user's QGIS profile directory.
 
 The plugin does not transmit, collect, upload, or share any tracking information with external services.
 
-## Installation 
+CSV and JSON exports include project names and full file paths. Review them before
+sharing.
+
+For projects stored in a database, only the server, database, schema and project
+name are saved. User names and passwords are never stored.
+
+## Known limitations
+
+- Each QGIS window tracks its own time. If two windows are tracking at once, both
+  periods are added to the totals.
+- All open windows must run version 0.5.0 or later. Older versions can still open
+  the database, but may duplicate sessions when used at the same time.
+- Projects in GeoPackage are covered by the automated tests. PostgreSQL and Oracle
+  projects are supported but have not been tested against a real server.
+- With the idle timeout disabled, time while the computer sleeps may be counted.
+
+## Installation
 
 ### Install from ZIP
 
@@ -60,6 +96,9 @@ Copy `qgis_time_tracker/` into your QGIS plugins directory:
 | Linux | `~/.local/share/QGIS/QGIS3/profiles/default/python/plugins/` |
 | macOS | `~/Library/Application Support/QGIS/QGIS3/profiles/default/python/plugins/` |
 | Windows | `%APPDATA%\QGIS\QGIS3\profiles\default\python\plugins\` |
+
+For QGIS 4, replace `QGIS3` with `QGIS4`. If you use another profile, replace
+`default` with its name.
 
 Then restart QGIS and enable the plugin in `Plugins > Manage and Install Plugins`.
 
@@ -86,6 +125,7 @@ The settings dialog currently supports:
 
 - idle timeout in minutes, including disabled mode
 - pause on focus loss or minimize
+- automatic resume when activity returns after inactivity
 - auto-start when opening a project
 - minimum session duration setting
 - notification when a session ends
@@ -93,12 +133,16 @@ The settings dialog currently supports:
 - show daily progress bar in toolbar
 - confirm-before-reset preference
 - show project name in toolbar
+- interface language (`English` or `Português`), with English selected by default;
+  dates follow the selected language
 
 ![Settings dialog](assets/plugin_settings.png)
 
 ## Statistics and data management
 
-The statistics dialog has three tabs:
+The statistics dialog has four tabs:
+
+![Statistics summary](assets/plugin_statistics.png)
 
 ### Summary
 
@@ -120,6 +164,18 @@ The statistics dialog has three tabs:
 - see recovered sessions flagged in the table
 - delete individual sessions
 
+### Report
+
+- choose this week, this month, last month, this year or custom dates
+- filter by project and group by project, by day, or by day and project
+- see totals in hours and minutes and in decimal hours
+- export the displayed rows to CSV
+
+![Period report](assets/plugin_report.png)
+
+The report uses daily totals, so it includes time from before a timer reset and
+splits sessions that cross midnight.
+
 The dialog also supports exporting tracked data to CSV or JSON. Live sessions
 are included in the summary indicators, which continue updating while the
 statistics window is open.
@@ -136,7 +192,9 @@ The database schema includes:
 
 - `projects`: cumulative total per project
 - `sessions`: individual tracked sessions
-- `active_session`: the currently running session used for crash recovery
+- `instance_sessions`: the running session of each open QGIS window, used for crash
+  recovery
+- `active_session`: running session of versions up to 0.4, kept for compatibility
 - `daily_totals`: aggregated daily totals used by the summary views
 - `recovery_errors`: malformed active sessions preserved for diagnosis
 
@@ -171,22 +229,20 @@ tracking record.
 
 ### CSV
 
-Exports project summary rows and session detail rows with:
+Exports one row per session, repeating the project fields. Projects without
+sessions have a single row with empty session columns:
 
-- `record_type`
 - `project_name`
 - `project_path`
 - `total_seconds`
 - `total_time_hms`
 - `session_count`
 - `last_accessed`
-- `session_id`
-- `start_time`
-- `end_time`
-- `duration_seconds`
-- `duration_hms`
-- `recovered`
-- `counts_toward_total`
+- `session_start`
+- `session_end`
+- `session_duration_seconds`
+- `session_recovered`
+- `session_counts_toward_total`
 
 ### JSON
 
@@ -213,6 +269,13 @@ bindings:
 
 ```bash
 python -m pytest
+```
+
+The development tools can be installed with `pip install -r requirements-dev.txt`.
+To check the code style, run:
+
+```bash
+ruff check .
 ```
 
 ## License

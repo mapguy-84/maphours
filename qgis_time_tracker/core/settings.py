@@ -1,5 +1,5 @@
 """
-Thin wrapper around QSettings for Time Tracker preferences.
+Thin wrapper around QSettings for MapHours preferences.
 All values are read/written under the "TimeTrackerPlugin/" key-space.
 Using bare QSettings() calls (no beginGroup) avoids group-nesting bugs
 when the object is recreated across plugin reloads.
@@ -16,6 +16,7 @@ _PREFIX = "TimeTrackerPlugin"
 _DEFAULTS = {
     "idle_timeout_minutes": 10,
     "pause_on_focus_loss": False,
+    "auto_resume_after_idle": False,
     "auto_start_on_open": False,
     "confirm_on_reset": True,
     "show_project_name": False,
@@ -23,6 +24,7 @@ _DEFAULTS = {
     "notify_on_session_end": True,
     "daily_goal_hours": 0,  # 0 = disabled; >0 shows progress in toolbar
     "show_daily_progress": False,  # show daily goal progress bar in toolbar
+    "language": "en",
 }
 
 
@@ -86,6 +88,14 @@ class TrackerSettings:
         _set("pause_on_focus_loss", bool(v))
 
     @property
+    def auto_resume_after_idle(self) -> bool:
+        return _get("auto_resume_after_idle")
+
+    @auto_resume_after_idle.setter
+    def auto_resume_after_idle(self, v: bool):
+        _set("auto_resume_after_idle", bool(v))
+
+    @property
     def auto_start_on_open(self) -> bool:
         return _get("auto_start_on_open")
 
@@ -142,3 +152,15 @@ class TrackerSettings:
     @show_daily_progress.setter
     def show_daily_progress(self, v: bool):
         _set("show_daily_progress", bool(v))
+
+    @property
+    def language(self) -> str:
+        from .i18n import normalize_language
+
+        return normalize_language(_get("language"))
+
+    @language.setter
+    def language(self, value: str):
+        from .i18n import normalize_language
+
+        _set("language", normalize_language(value))
