@@ -142,6 +142,8 @@ The settings dialog currently supports:
 
 The statistics dialog has four tabs:
 
+![Statistics summary](assets/plugin_statistics.png)
+
 ### Summary
 
 - Today, This Week, All Time, Day Streak, and Projects KPIs
@@ -168,6 +170,8 @@ The statistics dialog has four tabs:
 - filter by project and group by project, by day, or by day and project
 - see totals in hours and minutes and in decimal hours
 - export the displayed rows to CSV
+
+![Period report](assets/plugin_report.png)
 
 The report uses daily totals, so it includes time from before a timer reset and
 splits sessions that cross midnight.

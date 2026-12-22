@@ -454,7 +454,6 @@ class StatsDialog(QDialog):
         self._load_projects()
         self._load_sessions()
         self._report.reload()
-        self._update_grand_total()
 
     # ── summary loading ───────────────────────────────────────────────────────
 
@@ -544,6 +543,7 @@ class StatsDialog(QDialog):
         self._kpi_today._value_label.setText(_fmt(today_secs))
         self._kpi_week._value_label.setText(_fmt(week_secs))
         self._kpi_total._value_label.setText(_fmt(total_secs))
+        self._update_grand_total(total_secs, len(all_projects))
 
     def _build_heatmap(self):
         """Build a GitHub-style activity heatmap using coloured QLabel cells."""
@@ -765,12 +765,7 @@ class StatsDialog(QDialog):
                     self._sess_tbl.selectRow(r)
                     break
 
-    def _update_grand_total(self):
-        projects = self._db.get_all_projects()
-        grand = sum(p["total_seconds"] for p in projects)
-        if self._tracker:
-            grand += self._tracker.running_elapsed_seconds()
-        count = len(projects)
+    def _update_grand_total(self, grand: int, count: int):
         self._lbl_grand_total.setText(
             self._t(
                 "Total tracked: {total}  ·  {count} project(s)",

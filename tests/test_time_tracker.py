@@ -1246,3 +1246,19 @@ def test_statistics_show_the_newest_sessions_first(qgis_application, tmp_path):
         assert [table.item(row, 0).text() for row in range(3)] == ["c", "a", "b"]
     dialog.deleteLater()
     database.close()
+
+
+def test_footer_total_follows_the_running_session(qgis_application, tmp_path):
+    from qgis_time_tracker.ui.stats_dialog import StatsDialog
+
+    database, tracker = _real_tracker(tmp_path)
+    tracker.start()
+    dialog = StatsDialog(database, tracker, _TrackerConfiguration())
+    tracker._session_start_ts -= 3600
+    dialog._refresh_live_kpis()
+    total = dialog._kpi_total._value_label.text()
+    assert total.startswith("01:00:0")
+    assert total in dialog._lbl_grand_total.text()
+    tracker.stop()
+    dialog.deleteLater()
+    database.close()

@@ -76,6 +76,8 @@ class ReportTab(QWidget):
             editor.setDisplayFormat(
                 "dd/MM/yyyy" if self._language == "pt" else "yyyy-MM-dd"
             )
+            # Some Windows styles underestimate the room taken by the drop-down arrow.
+            editor.setMinimumWidth(editor.sizeHint().width() + 24)
             filters.addWidget(QLabel(self._t(label)))
             filters.addWidget(editor)
         filters.addStretch()
