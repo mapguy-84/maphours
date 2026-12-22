@@ -1,6 +1,6 @@
-# QGIS Time Tracker Plugin
+# MapHours
 
-Track time per QGIS project with automatic persistence, crash recovery, session history, and exports.
+MapHours is a time tracking plugin for QGIS. It tracks time per project with automatic persistence, crash recovery, session history, and exports.
 
 The plugin adds a small toolbar to QGIS so you can start, pause, stop, inspect statistics, and configure tracking without leaving the main window.
 
@@ -34,6 +34,12 @@ The plugin adds a small toolbar to QGIS so you can start, pause, stop, inspect s
 - English and Portuguese interface, with English as the default
 - Accessible textual state for running and paused sessions
 - Keyboard shortcut: `Ctrl+Alt+T` to start/pause/resume
+
+## Upgrading from Time Tracker
+
+MapHours was called Time Tracker up to version 0.4. The folder name
+(`qgis_time_tracker`), the database and the settings are unchanged, so existing
+history and preferences are kept.
 
 ## Compatibility
 

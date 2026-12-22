@@ -129,7 +129,7 @@ class StatsDialog(QDialog):
         self._tracker = tracker
         self._cfg = settings
         self._language = getattr(settings, "language", "en")
-        self.setWindowTitle(self._t("Time Tracker – Statistics"))
+        self.setWindowTitle(self._t("MapHours – Statistics"))
         self.setMinimumSize(860, 600)
         self._build_ui()
         self._load_data()

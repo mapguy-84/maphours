@@ -7,9 +7,9 @@ LANGUAGE_NAMES = {
 }
 
 _PT = {
-    "Time Tracker": "Controle de Tempo",
-    "Time Tracker – Settings": "Controle de Tempo – Configurações",
-    "Time Tracker – Statistics": "Controle de Tempo – Estatísticas",
+    "MapHours": "MapHours",
+    "MapHours – Settings": "MapHours – Configurações",
+    "MapHours – Statistics": "MapHours – Estatísticas",
     "Language": "Idioma",
     "Auto-pause": "Pausa automática",
     "Idle timeout:": "Tempo de inatividade:",
@@ -61,11 +61,11 @@ _PT = {
     "Tracking": "Registrando",
     "Paused": "Pausado",
     "Unsaved project": "Projeto não salvo",
-    "Time Tracker status": "Estado do Controle de Tempo",
+    "MapHours status": "Estado do MapHours",
     "Start or pause time tracking": "Iniciar ou pausar o registro de tempo",
     "End the time session": "Encerrar a sessão de tempo",
-    "Open Time Tracker statistics": "Abrir estatísticas do Controle de Tempo",
-    "Open Time Tracker settings": "Abrir configurações do Controle de Tempo",
+    "Open MapHours statistics": "Abrir estatísticas do MapHours",
+    "Open MapHours settings": "Abrir configurações do MapHours",
     "Start  (Ctrl+Alt+T)": "Iniciar  (Ctrl+Alt+T)",
     "Pause  (Ctrl+Alt+T)": "Pausar  (Ctrl+Alt+T)",
     "Resume  (Ctrl+Alt+T)": "Retomar  (Ctrl+Alt+T)",

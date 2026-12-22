@@ -115,13 +115,13 @@ class PersistenceManager:
         startup_lock = FileLock(os.path.join(data_dir, "startup.lock"))
         if not startup_lock.acquire(timeout=10):
             raise RuntimeError(
-                "Another QGIS window is still opening the Time Tracker database. "
+                "Another QGIS window is still opening the MapHours database. "
                 "Try again in a moment."
             )
         try:
             instance_lock = FileLock(self._instance_lock_path(self._instance_id))
             if not instance_lock.acquire():
-                raise RuntimeError("Could not lock the Time Tracker instance file.")
+                raise RuntimeError("Could not lock the MapHours instance file.")
             self._instance_lock = instance_lock
             self._open()
             self._backup_before_migration()
@@ -255,7 +255,7 @@ class PersistenceManager:
         result = self._conn.execute("PRAGMA quick_check").fetchone()[0]
         if result != "ok":
             raise RuntimeError(
-                "The Time Tracker database failed its integrity check: "
+                "The MapHours database failed its integrity check: "
                 f"{result}. Restore the versioned backup before continuing."
             )
 
@@ -272,7 +272,7 @@ class PersistenceManager:
         ]
         if current > self._SCHEMA_VERSION:
             raise RuntimeError(
-                "The Time Tracker database was created by a newer version "
+                "The MapHours database was created by a newer version "
                 f"(schema {current}; supported: {self._SCHEMA_VERSION})."
             )
 

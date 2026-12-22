@@ -1,5 +1,5 @@
 [general]
-name=Time Tracker
+name=MapHours
 qgisMinimumVersion=3.22
 qgisMaximumVersion=4.99
 description=Track time spent on each QGIS project, with idle detection, crash recovery, statistics and CSV/JSON export.
@@ -13,6 +13,7 @@ about=Tracks working time separately for each QGIS project from a small toolbar.
     Portuguese. All data stays in a local SQLite database in the QGIS profile;
     nothing is sent to external services.
 changelog=0.5.0
+    - Renamed from Time Tracker to MapHours
     - English and Portuguese interface
     - Report by period, project and day, with CSV export
     - Several QGIS windows can be used without duplicating sessions

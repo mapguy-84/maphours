@@ -1,5 +1,5 @@
 """
-Thin wrapper around QSettings for Time Tracker preferences.
+Thin wrapper around QSettings for MapHours preferences.
 All values are read/written under the "TimeTrackerPlugin/" key-space.
 Using bare QSettings() calls (no beginGroup) avoids group-nesting bugs
 when the object is recreated across plugin reloads.

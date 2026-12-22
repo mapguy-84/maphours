@@ -246,7 +246,7 @@ class TrackerWidget(QWidget):
 
         self._status_lbl = QLabel(self._t("Stopped"))
         self._status_lbl.setMinimumWidth(64)
-        self._status_lbl.setAccessibleName(self._t("Time Tracker status"))
+        self._status_lbl.setAccessibleName(self._t("MapHours status"))
         self._status_lbl.setStyleSheet(_STATUS_STYLE[TrackerState.STOPPED])
         top.addWidget(self._status_lbl)
 
@@ -287,7 +287,7 @@ class TrackerWidget(QWidget):
 
         # Stats 📊
         self._btn_stats = QPushButton()
-        self._btn_stats.setAccessibleName(self._t("Open Time Tracker statistics"))
+        self._btn_stats.setAccessibleName(self._t("Open MapHours statistics"))
         self._set_standard_icon(self._btn_stats, "SP_FileDialogDetailedView")
         self._btn_stats.setToolTip(self._t("Statistics and history"))
         self._btn_stats.setFixedSize(28, 28)
@@ -297,7 +297,7 @@ class TrackerWidget(QWidget):
 
         # Settings ⚙
         self._btn_cfg = QPushButton()
-        self._btn_cfg.setAccessibleName(self._t("Open Time Tracker settings"))
+        self._btn_cfg.setAccessibleName(self._t("Open MapHours settings"))
         self._set_standard_icon(self._btn_cfg, "SP_FileDialogContentsView")
         self._btn_cfg.setToolTip(self._t("Settings"))
         self._btn_cfg.setFixedSize(28, 28)
@@ -390,7 +390,7 @@ class TrackerWidget(QWidget):
         try:
             bar = iface.messageBar()
             message = bar.createMessage(
-                self._t("Time Tracker"), self._t("Tracking was paused by inactivity.")
+                self._t("MapHours"), self._t("Tracking was paused by inactivity.")
             )
             button = QPushButton(self._t("Resume"))
             button.clicked.connect(self._tracker.resume)
@@ -430,7 +430,7 @@ class TrackerWidget(QWidget):
             return
         try:
             iface.messageBar().pushInfo(
-                self._t("Time Tracker"),
+                self._t("MapHours"),
                 self._t("Session ended – duration: {duration}", duration=_fmt(elapsed)),
             )
         except (AttributeError, RuntimeError):
@@ -564,13 +564,13 @@ class TrackerWidget(QWidget):
 
     def _retranslate(self):
         """Refresh toolbar text immediately after the language setting changes."""
-        self._status_lbl.setAccessibleName(self._t("Time Tracker status"))
+        self._status_lbl.setAccessibleName(self._t("MapHours status"))
         self._btn_toggle.setAccessibleName(self._t("Start or pause time tracking"))
         self._btn_stop.setAccessibleName(self._t("End the time session"))
         self._btn_stop.setToolTip(self._t("End session"))
-        self._btn_stats.setAccessibleName(self._t("Open Time Tracker statistics"))
+        self._btn_stats.setAccessibleName(self._t("Open MapHours statistics"))
         self._btn_stats.setToolTip(self._t("Statistics and history"))
-        self._btn_cfg.setAccessibleName(self._t("Open Time Tracker settings"))
+        self._btn_cfg.setAccessibleName(self._t("Open MapHours settings"))
         self._btn_cfg.setToolTip(self._t("Settings"))
         self._apply_state(self._tracker.state)
         self._on_project_changed(self._tracker.project_name)

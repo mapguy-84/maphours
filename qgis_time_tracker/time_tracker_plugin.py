@@ -43,7 +43,7 @@ from .core.tracker import (
 )
 from .ui.toolbar_widget import TrackerWidget
 
-_LOG_TAG = "QGIS Time Tracker"
+_LOG_TAG = "MapHours"
 
 # ── Qt5 / Qt6 event-type compat ───────────────────────────────────────────────
 
@@ -144,7 +144,7 @@ class TimeTrackerPlugin:
         self._tracker = TimeTracker(self._db, self._cfg)
 
         # toolbar
-        self._toolbar = self._iface.addToolBar(tr("Time Tracker", self._cfg.language))
+        self._toolbar = self._iface.addToolBar(tr("MapHours", self._cfg.language))
         self._toolbar.setObjectName("TimeTrackerToolBar")
         self._widget = TrackerWidget(self._tracker, self._db, self._cfg)
         self._toolbar.addWidget(self._widget)
@@ -195,7 +195,7 @@ class TimeTrackerPlugin:
         )
         try:
             self._iface.messageBar().pushWarning(
-                tr("Time Tracker", self._cfg.language), message
+                tr("MapHours", self._cfg.language), message
             )
         except (AttributeError, RuntimeError):
             QgsMessageLog.logMessage(
@@ -247,12 +247,12 @@ class TimeTrackerPlugin:
 
     def _retranslate_toolbar(self):
         if self._toolbar is not None:
-            self._toolbar.setWindowTitle(tr("Time Tracker", self._cfg.language))
+            self._toolbar.setWindowTitle(tr("MapHours", self._cfg.language))
 
     def open_tool(self):
-        """Show and focus the Time Tracker toolbar."""
+        """Show and focus the MapHours toolbar."""
         if self._toolbar is None:
-            raise RuntimeError("The Time Tracker toolbar has not been initialized.")
+            raise RuntimeError("The MapHours toolbar has not been initialized.")
         self._toolbar.show()
         self._toolbar.raise_()
         if self._widget is not None:

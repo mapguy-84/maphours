@@ -2,6 +2,7 @@
 
 ## 0.5.0
 
+- O plugin passa a se chamar MapHours. Pasta, banco e configurações são mantidos.
 - Adicionada seleção entre inglês e português nas configurações, com inglês
   como idioma padrão.
 - Com o limite de inatividade ativo, a suspensão do computador não é mais contada

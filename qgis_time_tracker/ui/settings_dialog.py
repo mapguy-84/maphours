@@ -1,5 +1,5 @@
 """
-SettingsDialog – Time Tracker preferences.
+SettingsDialog – MapHours preferences.
 
 """
 
@@ -61,7 +61,7 @@ class SettingsDialog(QDialog):
         self._cfg = settings
         self._tracker = tracker
         self._language = self._cfg.language
-        self.setWindowTitle(self._t("Time Tracker – Settings"))
+        self.setWindowTitle(self._t("MapHours – Settings"))
         self.setMinimumWidth(460)
         self._build_ui()
         self._load()
