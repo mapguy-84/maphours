@@ -98,19 +98,20 @@ class PersistenceManager:
     # Current schema version — bump when adding new migrations.
     _SCHEMA_VERSION = 8
 
-    def __init__(self, data_dir=None):
+    def __init__(self, data_dir=None, legacy_db_path=None):
         if data_dir is None:
             from qgis.core import QgsApplication
 
-            data_dir = os.path.join(
-                QgsApplication.qgisSettingsDirPath(), "time_tracker"
+            profile_dir = QgsApplication.qgisSettingsDirPath()
+            data_dir = os.path.join(profile_dir, "maphours")
+            legacy_db_path = os.path.join(
+                profile_dir, "time_tracker", "time_tracker.db"
             )
         os.makedirs(data_dir, exist_ok=True)
         self._data_dir = data_dir
         self._instance_id = uuid.uuid4().hex
         self._instance_lock = None
-        self._db_path = os.path.join(data_dir, "time_tracker.db")
-        self._database_existed = os.path.isfile(self._db_path)
+        self._db_path = os.path.join(data_dir, "maphours.db")
         self._conn: sqlite3.Connection = None
         startup_lock = FileLock(os.path.join(data_dir, "startup.lock"))
         if not startup_lock.acquire(timeout=10):
@@ -123,6 +124,8 @@ class PersistenceManager:
             if not instance_lock.acquire():
                 raise RuntimeError("Could not lock the MapHours instance file.")
             self._instance_lock = instance_lock
+            self._import_legacy_database(legacy_db_path)
+            self._database_existed = os.path.isfile(self._db_path)
             self._open()
             self._backup_before_migration()
             self._init_schema()
@@ -137,6 +140,30 @@ class PersistenceManager:
 
     def _instance_lock_path(self, instance_id: str) -> str:
         return os.path.join(self._data_dir, f"instance-{instance_id}.lock")
+
+    def _import_legacy_database(self, legacy_db_path):
+        """
+        Copy the database of versions up to 0.5.0 on the first start.
+        The original is never changed, and the copy only becomes visible once it
+        is complete, so an interrupted import is simply repeated.
+        """
+        if (
+            not legacy_db_path
+            or os.path.exists(self._db_path)
+            or not os.path.isfile(legacy_db_path)
+        ):
+            return
+        partial_path = f"{self._db_path}.importing"
+        if os.path.exists(partial_path):
+            os.remove(partial_path)
+        source = sqlite3.connect(legacy_db_path)
+        target = sqlite3.connect(partial_path)
+        try:
+            source.backup(target)
+        finally:
+            target.close()
+            source.close()
+        os.replace(partial_path, self._db_path)
 
     # ── connection ─────────────────────────────────────────────────────────────
 

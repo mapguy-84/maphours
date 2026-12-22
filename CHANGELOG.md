@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+- The plugin folder, database and settings now use the MapHours name.
+- Existing history and settings are imported on the first start. The previous
+  database is kept unchanged.
+
 ## 0.5.0
 
 - Renamed the plugin to MapHours. The folder, database and settings are kept.

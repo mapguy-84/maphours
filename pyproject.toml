@@ -8,7 +8,7 @@ select = ["E4", "E7", "E9", "F", "C90"]
 max-complexity = 20
 
 [tool.coverage.run]
-source = ["qgis_time_tracker"]
+source = ["maphours"]
 
 [tool.coverage.report]
 fail_under = 50

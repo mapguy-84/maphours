@@ -4,10 +4,10 @@ from datetime import date, datetime, time, timedelta, timezone
 
 import pytest
 
-from qgis_time_tracker.core.persistence import PersistenceManager
-from qgis_time_tracker.core.persistence import _split_daily_seconds
-from qgis_time_tracker.core.project_keys import normalize_project_path
-from qgis_time_tracker.core.tracker import TimeTracker, TrackerState
+from maphours.core.persistence import PersistenceManager
+from maphours.core.persistence import _split_daily_seconds
+from maphours.core.project_keys import normalize_project_path
+from maphours.core.tracker import TimeTracker, TrackerState
 
 
 def _record_session(database, project_path, seconds):
@@ -164,7 +164,7 @@ def test_crash_recovery_discards_session_below_minimum(tmp_path):
 def test_schema_migration_reconciles_legacy_reset_history(tmp_path):
     profile = tmp_path / "profile"
     profile.mkdir()
-    connection = sqlite3.connect(profile / "time_tracker.db")
+    connection = sqlite3.connect(profile / "maphours.db")
     connection.executescript(
         """
         CREATE TABLE schema_version (version INTEGER NOT NULL);
@@ -218,7 +218,7 @@ def test_schema_migration_reconciles_legacy_reset_history(tmp_path):
     assert database._conn.execute("SELECT version FROM schema_version").fetchone()[
         "version"
     ] == 8
-    backup_path = profile / "time_tracker.db.bak-v2"
+    backup_path = profile / "maphours.db.bak-v2"
     assert backup_path.is_file()
     backup = sqlite3.connect(backup_path)
     assert backup.execute("SELECT version FROM schema_version").fetchone()[0] == 2
@@ -332,7 +332,7 @@ class _TrackerConfiguration:
 
 
 def test_tracker_start_pause_resume_and_stop(qgis_application, monkeypatch):
-    from qgis_time_tracker.core import tracker as tracker_module
+    from maphours.core import tracker as tracker_module
 
     database = _TrackerDatabase()
     tracker = TimeTracker(database, _TrackerConfiguration())
@@ -360,7 +360,7 @@ def test_tracker_start_pause_resume_and_stop(qgis_application, monkeypatch):
 def test_tracker_discards_session_shorter_than_configured_minimum(
     qgis_application, monkeypatch
 ):
-    from qgis_time_tracker.core import tracker as tracker_module
+    from maphours.core import tracker as tracker_module
 
     database = _TrackerDatabase()
     configuration = _TrackerConfiguration()
@@ -383,7 +383,7 @@ def test_tracker_discards_session_shorter_than_configured_minimum(
 def test_idle_pause_commits_only_until_configured_threshold(
     qgis_application, monkeypatch
 ):
-    from qgis_time_tracker.core import tracker as tracker_module
+    from maphours.core import tracker as tracker_module
 
     database = _TrackerDatabase()
     configuration = _TrackerConfiguration()
@@ -406,7 +406,7 @@ def test_idle_pause_commits_only_until_configured_threshold(
 def test_save_as_does_not_move_history_from_saved_project(
     qgis_application, monkeypatch
 ):
-    from qgis_time_tracker.core import tracker as tracker_module
+    from maphours.core import tracker as tracker_module
 
     database = _TrackerDatabase()
     tracker = TimeTracker(database, _TrackerConfiguration())
@@ -437,7 +437,7 @@ def test_new_unsaved_projects_receive_distinct_keys(qgis_application):
 
 
 def test_toolbar_defaults_to_english_and_supports_portuguese(qgis_application):
-    from qgis_time_tracker.ui.toolbar_widget import TrackerWidget
+    from maphours.ui.toolbar_widget import TrackerWidget
 
     database = _TrackerDatabase()
     tracker = TimeTracker(database, _TrackerConfiguration())
@@ -465,7 +465,7 @@ def test_toolbar_defaults_to_english_and_supports_portuguese(qgis_application):
 
 
 def test_statistics_items_sort_by_numeric_value(qgis_application):
-    from qgis_time_tracker.ui.table_helpers import SortItem
+    from maphours.ui.table_helpers import SortItem
 
     short = SortItem("99:00:00", 99 * 3600)
     long = SortItem("100:00:00", 100 * 3600)
@@ -474,7 +474,7 @@ def test_statistics_items_sort_by_numeric_value(qgis_application):
 
 
 def test_focus_filter_ignores_internal_window_changes(qgis_application):
-    from qgis_time_tracker import time_tracker_plugin
+    from maphours import maphours_plugin
 
     class Tracker:
         state = TrackerState.RUNNING
@@ -494,9 +494,9 @@ def test_focus_filter_ignores_internal_window_changes(qgis_application):
             return self._event_type
 
     tracker = Tracker()
-    event_filter = time_tracker_plugin._WindowFilter(tracker, Configuration())
-    window_event = next(iter(time_tracker_plugin._ev("WindowDeactivate")))
-    application_event = next(iter(time_tracker_plugin._ev("ApplicationDeactivate")))
+    event_filter = maphours_plugin._WindowFilter(tracker, Configuration())
+    window_event = next(iter(maphours_plugin._ev("WindowDeactivate")))
+    application_event = next(iter(maphours_plugin._ev("ApplicationDeactivate")))
 
     event_filter.eventFilter(None, Event(window_event))
     assert tracker.pauses == []
@@ -506,7 +506,7 @@ def test_focus_filter_ignores_internal_window_changes(qgis_application):
 
 
 def test_numeric_settings_are_clamped(monkeypatch):
-    from qgis_time_tracker.core import settings as settings_module
+    from maphours.core import settings as settings_module
 
     values = {
         "idle_timeout_minutes": 9999,
@@ -522,7 +522,7 @@ def test_numeric_settings_are_clamped(monkeypatch):
 
 
 def test_language_setting_defaults_to_english_and_normalizes_portuguese(monkeypatch):
-    from qgis_time_tracker.core import settings as settings_module
+    from maphours.core import settings as settings_module
 
     values = {}
     writes = []
@@ -538,7 +538,7 @@ def test_language_setting_defaults_to_english_and_normalizes_portuguese(monkeypa
 
 
 def test_settings_dialog_exposes_and_saves_language_choice(qgis_application):
-    from qgis_time_tracker.ui.settings_dialog import SettingsDialog
+    from maphours.ui.settings_dialog import SettingsDialog
 
     class Tracker:
         def apply_idle_setting(self):
@@ -597,19 +597,19 @@ class _PluginInterface:
 def test_plugin_lifecycle_removes_toolbar_filters_and_database(
     qgis_application, monkeypatch
 ):
-    from qgis_time_tracker import time_tracker_plugin
+    from maphours import maphours_plugin
 
     monkeypatch.setattr(
-        time_tracker_plugin, "PersistenceManager", _PluginPersistence
+        maphours_plugin, "PersistenceManager", _PluginPersistence
     )
-    plugin = time_tracker_plugin.TimeTrackerPlugin(_PluginInterface())
+    plugin = maphours_plugin.MapHoursPlugin(_PluginInterface())
 
     plugin.initGui()
     database = plugin._db
     plugin.open_tool()
     plugin._on_cleared()
 
-    assert plugin._toolbar.objectName() == "TimeTrackerToolBar"
+    assert plugin._toolbar.objectName() == "MapHoursToolBar"
     assert plugin._widget is not None
     assert plugin._tracker.project_key.startswith("__unsaved__:")
     plugin.unload()
@@ -697,10 +697,10 @@ def test_opening_project_does_not_create_phantom_records(
 ):
     from qgis.core import QgsProject
 
-    from qgis_time_tracker.time_tracker_plugin import TimeTrackerPlugin
+    from maphours.maphours_plugin import MapHoursPlugin
 
     database, tracker = _real_tracker(tmp_path, auto_start_on_open=True)
-    plugin = TimeTrackerPlugin(None)
+    plugin = MapHoursPlugin(None)
     plugin._tracker = tracker
     plugin._cfg = tracker._cfg
     project = QgsProject.instance()
@@ -730,7 +730,7 @@ def test_opening_project_does_not_create_phantom_records(
 def test_heatmap_refresh_replaces_cells(qgis_application, tmp_path):
     from qgis.PyQt.QtWidgets import QLabel
 
-    from qgis_time_tracker.ui.stats_dialog import StatsDialog
+    from maphours.ui.stats_dialog import StatsDialog
 
     database = PersistenceManager(str(tmp_path / "profile"))
     dialog = StatsDialog(database, settings=_TrackerConfiguration())
@@ -743,8 +743,8 @@ def test_heatmap_refresh_replaces_cells(qgis_application, tmp_path):
 
 
 def test_messages_are_plain_text_and_dates_follow_language():
-    from qgis_time_tracker.core.i18n import _PT
-    from qgis_time_tracker.ui.stats_dialog import _display_datetime
+    from maphours.core.i18n import _PT
+    from maphours.ui.stats_dialog import _display_datetime
 
     assert not any("<b>" in text for pair in _PT.items() for text in pair)
     assert _display_datetime("2026-07-23T10:00:00", "en").startswith("2026-07-23")
@@ -813,7 +813,7 @@ def test_failed_migration_rolls_back_schema_changes(tmp_path, monkeypatch):
         with pytest.raises(RuntimeError, match="interrupted"):
             PersistenceManager(profile)
 
-    connection = sqlite3.connect(tmp_path / "profile" / "time_tracker.db")
+    connection = sqlite3.connect(tmp_path / "profile" / "maphours.db")
     columns = [row[1] for row in connection.execute("PRAGMA table_info(projects)")]
     version = connection.execute("SELECT version FROM schema_version").fetchone()[0]
     connection.close()
@@ -828,9 +828,9 @@ def test_failed_migration_rolls_back_schema_changes(tmp_path, monkeypatch):
 def _plugin_following_project_signals(tracker):
     from qgis.core import QgsProject
 
-    from qgis_time_tracker.time_tracker_plugin import TimeTrackerPlugin
+    from maphours.maphours_plugin import MapHoursPlugin
 
-    plugin = TimeTrackerPlugin(None)
+    plugin = MapHoursPlugin(None)
     plugin._tracker = tracker
     plugin._cfg = tracker._cfg
     project = QgsProject.instance()
@@ -1130,7 +1130,7 @@ def test_resume_message_button_and_dismissal(
     from qgis.gui import QgsMessageBar
     from qgis.PyQt.QtWidgets import QPushButton
 
-    from qgis_time_tracker.ui import toolbar_widget
+    from maphours.ui import toolbar_widget
 
     class Interface:
         bar = QgsMessageBar()
@@ -1163,8 +1163,8 @@ def test_resume_message_button_and_dismissal(
 def test_period_report_groups_filters_and_exports(qgis_application, tmp_path):
     from qgis.PyQt.QtCore import QDate
 
-    from qgis_time_tracker.core.report import write_report_csv
-    from qgis_time_tracker.ui.report_tab import ReportTab
+    from maphours.core.report import write_report_csv
+    from maphours.ui.report_tab import ReportTab
 
     database, tracker = _real_tracker(tmp_path)
     noon = datetime.combine(date(2026, 7, 10), time(12)).astimezone()
@@ -1211,7 +1211,7 @@ def test_period_report_groups_filters_and_exports(qgis_application, tmp_path):
 
 
 def test_report_includes_the_running_session(qgis_application, tmp_path):
-    from qgis_time_tracker.ui.report_tab import ReportTab
+    from maphours.ui.report_tab import ReportTab
 
     database, tracker = _real_tracker(tmp_path)
     tracker.start()
@@ -1224,7 +1224,7 @@ def test_report_includes_the_running_session(qgis_application, tmp_path):
 
 
 def test_report_periods():
-    from qgis_time_tracker.ui.report_tab import period_dates
+    from maphours.ui.report_tab import period_dates
 
     today = date(2026, 3, 4)
     assert period_dates("week", today) == (date(2026, 3, 2), today)
@@ -1234,7 +1234,7 @@ def test_report_periods():
 
 
 def test_statistics_show_the_newest_sessions_first(qgis_application, tmp_path):
-    from qgis_time_tracker.ui.stats_dialog import StatsDialog
+    from maphours.ui.stats_dialog import StatsDialog
 
     database = PersistenceManager(str(tmp_path / "profile"))
     for day, name in ((10, "b"), (12, "c"), (11, "a")):
@@ -1249,7 +1249,7 @@ def test_statistics_show_the_newest_sessions_first(qgis_application, tmp_path):
 
 
 def test_footer_total_follows_the_running_session(qgis_application, tmp_path):
-    from qgis_time_tracker.ui.stats_dialog import StatsDialog
+    from maphours.ui.stats_dialog import StatsDialog
 
     database, tracker = _real_tracker(tmp_path)
     tracker.start()
@@ -1262,3 +1262,52 @@ def test_footer_total_follows_the_running_session(qgis_application, tmp_path):
     tracker.stop()
     dialog.deleteLater()
     database.close()
+
+
+def test_previous_database_is_imported_once_and_left_unchanged(tmp_path):
+    previous = PersistenceManager(str(tmp_path / "time_tracker"))
+    _record_session(previous, "/projects/harvest.qgz", 120)
+    previous.close()
+    legacy_path = tmp_path / "time_tracker" / "time_tracker.db"
+    (tmp_path / "time_tracker" / "maphours.db").rename(legacy_path)
+    original = legacy_path.read_bytes()
+
+    profile = str(tmp_path / "maphours")
+    (tmp_path / "maphours").mkdir()
+    (tmp_path / "maphours" / "maphours.db.importing").write_bytes(b"interrupted")
+    database = PersistenceManager(profile, str(legacy_path))
+    assert database.get_project_seconds("/projects/harvest.qgz") == 120
+    _record_session(database, "/projects/harvest.qgz", 30)
+    database.close()
+
+    reopened = PersistenceManager(profile, str(legacy_path))
+    assert reopened.get_project_seconds("/projects/harvest.qgz") == 150
+    reopened.close()
+    assert legacy_path.read_bytes() == original
+    assert not (tmp_path / "maphours" / "maphours.db.importing").exists()
+
+
+def test_previous_settings_are_used_until_changed(tmp_path, monkeypatch):
+    from qgis.PyQt.QtCore import QSettings
+
+    from maphours.core import settings as settings_module
+
+    path = str(tmp_path / "settings.ini")
+    ini_format = getattr(QSettings, "Format", QSettings).IniFormat
+    monkeypatch.setattr(
+        settings_module, "_qs", lambda: QSettings(path, ini_format)
+    )
+    previous = QSettings(path, ini_format)
+    previous.setValue("TimeTrackerPlugin/idle_timeout_minutes", 20)
+    previous.setValue("TimeTrackerPlugin/auto_start_on_open", True)
+    previous.sync()
+
+    settings = settings_module.TrackerSettings()
+    assert settings.idle_timeout_minutes == 20
+    assert settings.auto_start_on_open is True
+    assert settings.min_session_seconds == 60
+    settings.idle_timeout_minutes = 5
+    assert settings.idle_timeout_minutes == 5
+    assert QSettings(path, ini_format).value(
+        "TimeTrackerPlugin/idle_timeout_minutes", type=int
+    ) == 20

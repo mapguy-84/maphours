@@ -1,6 +1,6 @@
 """
 Thin wrapper around QSettings for MapHours preferences.
-All values are read/written under the "TimeTrackerPlugin/" key-space.
+All values are read/written under the "MapHours/" key-space.
 Using bare QSettings() calls (no beginGroup) avoids group-nesting bugs
 when the object is recreated across plugin reloads.
 
@@ -11,7 +11,9 @@ guard (string "true"/"false" → bool) is still necessary because QSettings
 serialises bool as the string "true"/"false" in INI format on all platforms.
 """
 
-_PREFIX = "TimeTrackerPlugin"
+_PREFIX = "MapHours"
+# Preferences saved by versions up to 0.5.0, read until a new value is stored.
+_LEGACY_PREFIX = "TimeTrackerPlugin"
 
 _DEFAULTS = {
     "idle_timeout_minutes": 10,
@@ -40,7 +42,11 @@ def _key(name: str) -> str:
 
 def _get(name: str):
     default = _DEFAULTS.get(name)
-    v = _qs().value(_key(name), default)
+    settings = _qs()
+    key = _key(name)
+    if not settings.contains(key):
+        key = f"{_LEGACY_PREFIX}/{name}"
+    v = settings.value(key, default)
     if isinstance(default, bool):
         if isinstance(v, str):
             return v.lower() == "true"

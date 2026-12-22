@@ -4,7 +4,7 @@ __pycache__/
 .ruff_cache/
 .coverage
 htmlcov/
-qgis_time_tracker.zip
+maphours*.zip
 *.db
 *.db-*
 *.db.bak-*
