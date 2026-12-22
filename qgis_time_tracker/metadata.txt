@@ -24,10 +24,10 @@ changelog=0.5.0
     - Deleting a session now updates project and daily totals correctly
     - Project titles are preserved
     - Opening a project no longer creates empty records
-tracker=https://github.com/mapguy-84/qgis-time_tracker/issues
-repository=https://github.com/mapguy-84/qgis-time_tracker
+tracker=https://github.com/mapguy-84/maphours/issues
+repository=https://github.com/mapguy-84/maphours
 tags=time tracking,project,productivity,statistics
-homepage=https://github.com/mapguy-84/qgis-time_tracker
+homepage=https://github.com/mapguy-84/maphours
 category=Plugins
 icon=resources/clock.svg
 experimental=True
