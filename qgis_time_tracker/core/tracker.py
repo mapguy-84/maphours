@@ -2,13 +2,12 @@
 TimeTracker – three-state machine (STOPPED → RUNNING ⇄ PAUSED → STOPPED).
 
 
-Heartbeat (every 5 s): updates active_session.last_heartbeat so QGIS crashes
+Heartbeat (every 5 s): updates the running session record so QGIS crashes
 lose at most 5 s.  The heartbeat does NOT touch projects.total_seconds; that
 write is deferred to pause()/stop()/_commit_running() so the DB is not hammered
 every 5 s during long sessions.
 """
 
-import os
 import time
 import uuid
 from enum import Enum
@@ -17,7 +16,11 @@ from qgis.core import QgsProject
 from qgis.PyQt.QtCore import QObject, QTimer, pyqtSignal
 
 from .i18n import tr
-from .persistence import normalize_project_path
+from .project_keys import (
+    is_storage_uri,
+    normalize_project_path,
+    project_name_from_key,
+)
 
 
 class TrackerState(Enum):
@@ -29,14 +32,22 @@ class TrackerState(Enum):
 # ── module-level helpers ───────────────────────────────────────────────────────
 
 
+def current_project_path() -> str:
+    """File path or storage URI of the open project; empty if never saved."""
+    project = QgsProject.instance()
+    path = project.absoluteFilePath()
+    if path:
+        return path
+    file_name = project.fileName()
+    return file_name if is_storage_uri(file_name) else ""
+
+
 def current_project_name() -> str:
     title = QgsProject.instance().title()
     if title:
         return title
-    path = QgsProject.instance().absoluteFilePath()
-    if path:
-        return os.path.splitext(os.path.basename(path))[0]
-    return tr("Unsaved project")
+    path = current_project_path()
+    return project_name_from_key(path) if path else tr("Unsaved project")
 
 
 # ── main class ─────────────────────────────────────────────────────────────────
@@ -124,7 +135,7 @@ class TimeTracker(QObject):
         Saves and stops the current session (if any), then loads the new
         project's accumulated time.
         """
-        path = QgsProject.instance().absoluteFilePath()
+        path = current_project_path()
         if path:
             key = normalize_project_path(path)
         else:
@@ -193,7 +204,6 @@ class TimeTracker(QObject):
         self._session_start_ts = now
         self._session_start_iso = self._db.begin_active_session(
             self._project_key,
-            self._base_seconds,
             max(0, int(getattr(self._cfg, "min_session_seconds", 0))),
         )
 
@@ -266,8 +276,6 @@ class TimeTracker(QObject):
         if not self._project_key:
             return
         self._base_seconds = self._db.get_project_seconds(self._project_key)
-        if self._state == TrackerState.RUNNING:
-            self._db.set_active_base_seconds(self._base_seconds)
         self.time_updated.emit(self.current_seconds())
 
     def record_activity(self):
@@ -326,15 +334,12 @@ class TimeTracker(QObject):
             self._daily_tick_count = 0
             return
 
-        total_seconds = self._base_seconds + elapsed
-        self._db.end_active_session(
+        self._base_seconds = self._db.end_active_session(
             self._project_key,
             self._session_start_iso,
             elapsed,
-            total_seconds,
             self._project_name,
         )
-        self._base_seconds = total_seconds
         self._session_start_ts = None
         self._session_start_iso = None
         self._daily_tick_count = 0

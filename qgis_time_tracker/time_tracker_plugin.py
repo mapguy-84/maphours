@@ -27,14 +27,20 @@ cleared      – fires when the user opens a new empty project.
 
 import os
 
-from qgis.core import Qgis, QgsMessageLog, QgsProject
+from qgis.core import Qgis, QgsApplication, QgsMessageLog, QgsProject
 from qgis.PyQt.QtCore import QEvent, QObject, QTimer
 from qgis.PyQt.QtWidgets import QApplication
 
 from .core.persistence import PersistenceManager
 from .core.i18n import tr
+from .core.project_keys import is_storage_uri, normalize_project_path
 from .core.settings import TrackerSettings
-from .core.tracker import TimeTracker, TrackerState, current_project_name
+from .core.tracker import (
+    TimeTracker,
+    TrackerState,
+    current_project_name,
+    current_project_path,
+)
 from .ui.toolbar_widget import TrackerWidget
 
 _LOG_TAG = "QGIS Time Tracker"
@@ -60,6 +66,13 @@ def _ev(*names):
         if t is not None:
             results.add(t)
     return frozenset(results)
+
+
+def _project_exists(path: str) -> bool:
+    if not is_storage_uri(path):
+        return os.path.isfile(path)
+    storage = QgsApplication.projectStorageRegistry().projectStorageFromUri(path)
+    return bool(storage and storage.readProjectStorageMetadata(path)[0])
 
 
 # ── event filters ─────────────────────────────────────────────────────────────
@@ -258,8 +271,11 @@ class TimeTrackerPlugin:
         Reading or clearing a project first also applies it, so saving and
         immediately opening another project does not lose the change.
         """
-        new_key = QgsProject.instance().absoluteFilePath()
-        if not new_key:
+        new_key = current_project_path()
+        if (
+            not new_key
+            or normalize_project_path(new_key) == self._tracker.project_key
+        ):
             return
         self._pending_save = (new_key, current_project_name())
         QTimer.singleShot(0, self._finish_save)
@@ -269,7 +285,7 @@ class TimeTrackerPlugin:
         if pending is None or self._tracker is None:
             return
         path, name = pending
-        if os.path.isfile(path):
+        if _project_exists(path):
             self._tracker.on_project_saved(path, name)
 
     def _on_cleared(self):

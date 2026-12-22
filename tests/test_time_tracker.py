@@ -5,16 +5,13 @@ from datetime import date, datetime, time, timedelta, timezone
 import pytest
 
 from qgis_time_tracker.core.persistence import PersistenceManager
-from qgis_time_tracker.core.persistence import (
-    _split_daily_seconds,
-    normalize_project_path,
-)
+from qgis_time_tracker.core.persistence import _split_daily_seconds
+from qgis_time_tracker.core.project_keys import normalize_project_path
 from qgis_time_tracker.core.tracker import TimeTracker, TrackerState
 
 
 def _record_session(database, project_path, seconds):
     started_at = database.begin_active_session(project_path, 0)
-    database.update_project_seconds(project_path, seconds)
     database.end_active_session(project_path, started_at, seconds)
 
 
@@ -72,7 +69,6 @@ def test_reset_preserves_history_without_recounting_old_sessions(tmp_path):
     database.reset_project_seconds(project)
 
     started_at = database.begin_active_session(project, 0)
-    database.update_project_seconds(project, 30)
     database.end_active_session(project, started_at, 30)
     new_session = next(
         row for row in database.get_sessions(project) if row["duration_seconds"] == 30
@@ -288,22 +284,25 @@ class _TrackerDatabase:
     def __init__(self):
         self.updated = []
         self.completed = []
-        self.started = []
+        self.started = 0
+        self.total = 0
         self.active_cleared = False
         self.migrations = []
 
     def begin_active_session(
-        self, project_path, base_seconds, min_session_seconds=0
+        self, project_path, min_session_seconds=0
     ):
         assert project_path == "/projetos/safra.qgz"
-        self.started.append(base_seconds)
+        self.started += 1
         return "2026-07-23T12:00:00+00:00"
 
     def end_active_session(
-        self, project_path, started_at, seconds, total_seconds, project_name
+        self, project_path, started_at, seconds, project_name
     ):
-        self.updated.append((project_path, total_seconds, project_name))
+        self.total += seconds
+        self.updated.append((project_path, self.total, project_name))
         self.completed.append((project_path, started_at, seconds))
+        return self.total
 
     def clear_active_session(self):
         self.active_cleared = True
@@ -352,7 +351,7 @@ def test_tracker_start_pause_resume_and_stop(qgis_application, monkeypatch):
     tracker.stop()
 
     assert tracker.state == TrackerState.STOPPED
-    assert database.started == [0, 10]
+    assert database.started == 2
     assert database.updated[-1] == ("/projetos/safra.qgz", 15, "Safra")
     assert database.completed[-1][-1] == 5
 
@@ -669,11 +668,8 @@ def test_deleted_time_does_not_return(qgis_application, tmp_path, running):
 
     database.delete_session(database.get_sessions()[0]["id"])
     tracker.sync_base_seconds()
-    if running:
-        active = database._conn.execute("SELECT base_seconds FROM active_session")
-        assert active.fetchone()[0] == 0
-    else:
-        assert tracker.current_seconds() == 0
+    assert tracker.current_seconds() <= 1
+    if not running:
         tracker.start()
     tracker._session_start_ts -= 10
     tracker.stop()
@@ -769,7 +765,7 @@ def test_session_end_is_atomic(qgis_application, tmp_path, monkeypatch):
 
     assert database.get_project_seconds("/projetos/safra.qgz") == 0
     assert database.get_sessions() == []
-    active = database._conn.execute("SELECT id FROM active_session").fetchone()
+    active = database._conn.execute("SELECT instance_id FROM instance_sessions").fetchone()
     assert active is not None
     assert tracker.state == TrackerState.RUNNING
 
@@ -796,6 +792,9 @@ def test_daily_split_uses_the_offset_of_the_session_date(monkeypatch):
     assert winter == [("2026-01-22", 1800), ("2026-01-23", 1800)]
 
 
+@pytest.mark.skipif(
+    sqlite3.sqlite_version_info < (3, 35), reason="requires DROP COLUMN"
+)
 def test_failed_migration_rolls_back_schema_changes(tmp_path, monkeypatch):
     profile = str(tmp_path / "profile")
     database = PersistenceManager(profile)
@@ -911,7 +910,7 @@ def test_heartbeat_after_sleep_does_not_extend_recoverable_session(
     tracker._heartbeat()
 
     assert tracker.state == TrackerState.PAUSED
-    active = database._conn.execute("SELECT id FROM active_session").fetchone()
+    active = database._conn.execute("SELECT instance_id FROM instance_sessions").fetchone()
     assert active is None
     assert 599 <= database.get_sessions()[0]["duration_seconds"] <= 601
     database.close()
@@ -929,7 +928,7 @@ def test_first_save_keeps_the_running_session(qgis_application, tmp_path):
 
     assert tracker.state == TrackerState.RUNNING
     assert completed == []
-    active = database._conn.execute("SELECT project_path FROM active_session")
+    active = database._conn.execute("SELECT project_path FROM instance_sessions")
     assert active.fetchone()[0] == normalize_project_path("/projetos/novo.qgz")
     tracker._session_start_ts -= 50
     tracker.stop()
@@ -961,7 +960,7 @@ def test_database_error_during_recovery_keeps_session_for_retry(
     database = PersistenceManager(profile)
     database.begin_active_session("/projetos/safra.qgz", 0)
     database._conn.execute(
-        "UPDATE active_session SET start_time='2026-07-23T10:00:00+00:00', "
+        "UPDATE instance_sessions SET start_time='2026-07-23T10:00:00+00:00', "
         "last_heartbeat='2026-07-23T10:05:00+00:00'"
     )
     database._conn.commit()
@@ -979,3 +978,116 @@ def test_database_error_during_recovery_keeps_session_for_retry(
     assert recovered.get_project_seconds("/projetos/safra.qgz") == 300
     assert recovered.get_recovery_errors() == []
     recovered.close()
+
+
+def _age_running_session(database, start, heartbeat):
+    database._conn.execute(
+        "UPDATE instance_sessions SET start_time=?, last_heartbeat=? "
+        "WHERE instance_id=?",
+        (start, heartbeat, database._instance_id),
+    )
+    database._conn.commit()
+
+
+def test_second_window_does_not_recover_a_live_session(tmp_path):
+    profile = str(tmp_path / "profile")
+    first = PersistenceManager(profile)
+    first.begin_active_session("/projetos/safra.qgz")
+    start = "2026-07-23T10:00:00+00:00"
+    _age_running_session(first, start, "2026-07-23T11:00:00+00:00")
+
+    second = PersistenceManager(profile)
+    assert second.get_sessions() == []
+    assert second.is_tracked_elsewhere("/projetos/safra.qgz")
+    assert not first.is_tracked_elsewhere("/projetos/safra.qgz")
+
+    started = second.begin_active_session("/projetos/safra.qgz")
+    assert second.end_active_session("/projetos/safra.qgz", started, 60) == 60
+    assert first.end_active_session("/projetos/safra.qgz", start, 3600) == 3660
+    assert len(first.get_sessions()) == 2
+    first.close()
+    second.close()
+    assert list((tmp_path / "profile").glob("instance-*.lock")) == []
+
+
+def test_session_of_a_crashed_window_is_recovered_once(tmp_path):
+    profile = str(tmp_path / "profile")
+    alive = PersistenceManager(profile)
+    crashed = PersistenceManager(profile)
+    crashed.begin_active_session("/projetos/safra.qgz")
+    _age_running_session(
+        crashed, "2026-07-23T10:00:00+00:00", "2026-07-23T10:05:00+00:00"
+    )
+    crashed._conn.close()
+    crashed._conn = None
+    crashed._instance_lock._handle.close()  # what the system does after a crash
+    crashed._instance_lock = None
+
+    for _ in range(2):
+        reopened = PersistenceManager(profile)
+        assert reopened.get_project_seconds("/projetos/safra.qgz") == 300
+        assert len(reopened.get_sessions()) == 1
+        reopened.close()
+    alive.close()
+
+
+def test_storage_project_keys_are_stable_and_never_keep_credentials():
+    key = normalize_project_path(
+        "postgresql://maria:s3nha@DB.local:5432?sslmode=disable&authcfg=abc123"
+        "&user=x&password=y&dbname=gis&schema=public&project=Mapa%20A%2BB"
+    )
+    assert key == (
+        "postgresql://db.local:5432?dbname=gis&project=Mapa%20A%2BB&schema=public"
+    )
+    assert normalize_project_path(key) == key
+
+    package = normalize_project_path(
+        "geopackage:/dados/sub/../Base.gpkg?projectName=Meu%20Mapa"
+    )
+    assert "sub" not in package
+    assert package.endswith("?projectname=Meu%20Mapa")
+    assert normalize_project_path(package) == package
+    windows = normalize_project_path("geopackage:/C:/Dados/Base.gpkg?projectName=A")
+    assert windows == "geopackage:c:\\dados\\base.gpkg?projectname=A"
+    assert normalize_project_path(windows) == windows
+
+
+def test_geopackage_project_is_tracked_like_a_file(qgis_application, tmp_path):
+    from qgis.core import (
+        QgsCoordinateTransformContext,
+        QgsVectorFileWriter,
+        QgsVectorLayer,
+    )
+
+    package = tmp_path / "dados.gpkg"
+    layer = QgsVectorLayer("Point?field=a:int", "pontos", "memory")
+    options = QgsVectorFileWriter.SaveVectorOptions()
+    options.driverName = "GPKG"
+    QgsVectorFileWriter.writeAsVectorFormatV3(
+        layer, str(package), QgsCoordinateTransformContext(), options
+    )
+    uri = f"geopackage:{package.as_posix()}?projectName=Meu%20Mapa"
+
+    database, tracker = _real_tracker(tmp_path)
+    project, disconnect = _plugin_following_project_signals(tracker)
+    try:
+        tracker.load_project(force_new_unsaved=True)
+        tracker.start()
+        tracker._session_start_ts -= 100
+        assert not project.write(uri.replace("dados.gpkg", "falta/x.gpkg"))
+        qgis_application.processEvents()
+        assert tracker.project_key.startswith("__unsaved__:")
+
+        assert project.write(uri)
+        qgis_application.processEvents()
+        assert tracker.project_key == normalize_project_path(uri)
+        tracker.stop()
+        project.clear()
+        assert project.read(uri)
+        assert tracker.project_key == normalize_project_path(uri)
+        assert tracker.current_seconds() >= 100
+        assert database.get_all_projects()[0]["project_name"] == "Meu Mapa"
+    finally:
+        disconnect()
+        project.clear()
+        database.close()

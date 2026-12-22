@@ -1,23 +1,27 @@
 """
 SQLite-backed persistence layer — QGIS 4 / Qt 6 compatible.
 
-Schema (5 tables):
-  projects      – one row per .qgs/.qgz file; stores cumulative total_seconds.
-  sessions      – one row per tracked work session; used for history & export.
-  active_session– at most ONE row (id=1); written every heartbeat so that
-                  QGIS crashes lose at most 5 s of tracking data.
-  daily_totals  – materialised daily aggregates for the heatmap/chart view.
-  recovery_errors – sessões inválidas preservadas para diagnóstico.
+Tables:
+  projects         - one row per project; stores cumulative total_seconds.
+  sessions         - one row per tracked work session; used for history & export.
+  instance_sessions- running session of each open QGIS window, updated by the
+                     heartbeat so that a crash loses at most 5 s of tracking.
+  active_session   - single running session written by versions up to 0.4; only
+                     read here, to recover sessions left by those versions.
+  daily_totals     - materialised daily aggregates for the heatmap/chart view.
+  recovery_errors  - invalid sessions preserved for diagnosis.
 
 Schema migration
 ----------------
-  Um backup versionado é criado antes de _init_schema()/_migrate(). As etapas
-  seguintes tratam upgrades de versões antigas em transações independentes.
+  A versioned backup is created before _init_schema()/_migrate(). Each step runs
+  in its own transaction. instance_sessions is an additive table, so the schema
+  version is unchanged and older versions can still open the database.
 
-Crash-recovery logic runs in __init__ before any other operation:
-  if active_session exists → compute recovered seconds from last_heartbeat,
-  update projects.total_seconds, write a completed session row and delete the
-  sentinel. Registros inválidos são movidos para recovery_errors.
+Several QGIS windows
+--------------------
+  Each window holds a file lock for as long as it is open. The operating system
+  releases it even after a crash, so a session is recovered only when its window
+  is really gone. A second lock serialises startup (migration and recovery).
 
 WAL journal mode is set so SQLite never writes partial pages to the main db
 file; a hard kill cannot corrupt the database.
@@ -26,12 +30,18 @@ file; a hard kill cannot corrupt the database.
 import csv
 import json
 import logging
-import ntpath
 import os
 import sqlite3
+import uuid
 from datetime import date, datetime, timedelta, timezone
 
+from .locks import FileLock
+from .project_keys import normalize_project_path, project_name_from_key
+
 _LOG = logging.getLogger(__name__)
+
+# Older versions wrote a heartbeat every 5 s.
+_LEGACY_ALIVE_SECONDS = 30
 
 # ── helpers ────────────────────────────────────────────────────────────────────
 
@@ -48,17 +58,6 @@ def _fmt(secs: int) -> str:
     h, rem = divmod(int(secs), 3600)
     m, s = divmod(rem, 60)
     return f"{h:02d}:{m:02d}:{s:02d}"
-
-
-def normalize_project_path(project_path: str) -> str:
-    """Produz uma chave estável para o mesmo arquivo em cada sistema operacional."""
-    if not project_path or project_path.startswith("__unsaved__"):
-        return project_path
-    drive, _ = ntpath.splitdrive(project_path)
-    if os.name == "nt" or drive or project_path.startswith("\\\\"):
-        return ntpath.normcase(ntpath.normpath(project_path))
-    normalized = os.path.abspath(os.path.normpath(project_path))
-    return os.path.realpath(normalized)
 
 
 def _parse_timestamp(value: str) -> datetime:
@@ -107,15 +106,37 @@ class PersistenceManager:
                 QgsApplication.qgisSettingsDirPath(), "time_tracker"
             )
         os.makedirs(data_dir, exist_ok=True)
+        self._data_dir = data_dir
+        self._instance_id = uuid.uuid4().hex
+        self._instance_lock = None
         self._db_path = os.path.join(data_dir, "time_tracker.db")
         self._database_existed = os.path.isfile(self._db_path)
         self._conn: sqlite3.Connection = None
-        self._open()
-        self._backup_before_migration()
-        self._init_schema()
-        self._migrate()
-        self._validate_integrity()
-        self._recover_crashed_session()
+        startup_lock = FileLock(os.path.join(data_dir, "startup.lock"))
+        if not startup_lock.acquire(timeout=10):
+            raise RuntimeError(
+                "Another QGIS window is still opening the Time Tracker database. "
+                "Try again in a moment."
+            )
+        try:
+            instance_lock = FileLock(self._instance_lock_path(self._instance_id))
+            if not instance_lock.acquire():
+                raise RuntimeError("Could not lock the Time Tracker instance file.")
+            self._instance_lock = instance_lock
+            self._open()
+            self._backup_before_migration()
+            self._init_schema()
+            self._migrate()
+            self._validate_integrity()
+            self._recover_crashed_sessions()
+        except Exception:
+            self.close()
+            raise
+        finally:
+            startup_lock.release()
+
+    def _instance_lock_path(self, instance_id: str) -> str:
+        return os.path.join(self._data_dir, f"instance-{instance_id}.lock")
 
     # ── connection ─────────────────────────────────────────────────────────────
 
@@ -163,6 +184,14 @@ class PersistenceManager:
                 start_time     TEXT    NOT NULL,
                 last_heartbeat TEXT    NOT NULL,
                 base_seconds   INTEGER NOT NULL DEFAULT 0,
+                min_session_seconds INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS instance_sessions (
+                instance_id    TEXT PRIMARY KEY,
+                project_path   TEXT    NOT NULL,
+                start_time     TEXT    NOT NULL,
+                last_heartbeat TEXT    NOT NULL,
                 min_session_seconds INTEGER NOT NULL DEFAULT 0
             );
 
@@ -497,72 +526,105 @@ class PersistenceManager:
 
     # ── crash recovery ─────────────────────────────────────────────────────────
 
-    def _recover_crashed_session(self):
+    def _recover_crashed_sessions(self):
+        self._recover_legacy_session()
+        rows = {
+            row["instance_id"]: row
+            for row in self._conn.execute("SELECT * FROM instance_sessions")
+        }
+        instance_ids = set(rows)
+        for name in os.listdir(self._data_dir):
+            if name.startswith("instance-") and name.endswith(".lock"):
+                instance_ids.add(name[len("instance-") : -len(".lock")])
+        instance_ids.discard(self._instance_id)
+
+        for instance_id in sorted(instance_ids):
+            lock = FileLock(self._instance_lock_path(instance_id))
+            if not lock.acquire():
+                continue  # that window is still open
+            try:
+                if instance_id in rows:
+                    self._recover_session(
+                        rows[instance_id],
+                        "DELETE FROM instance_sessions WHERE instance_id=?",
+                        (instance_id,),
+                    )
+            finally:
+                lock.release(remove=True)
+
+    def _recover_legacy_session(self):
         row = self._conn.execute("SELECT * FROM active_session WHERE id=1").fetchone()
         if row is None:
             return
+        try:
+            age = datetime.now(timezone.utc) - _parse_timestamp(row["last_heartbeat"])
+            if timedelta(0) <= age < timedelta(seconds=_LEGACY_ALIVE_SECONDS):
+                return  # possibly an older version running in another window
+        except (TypeError, ValueError):
+            pass  # invalid records are quarantined below
+        self._recover_session(
+            row,
+            "DELETE FROM active_session WHERE id=1",
+            (),
+            legacy_base=row["base_seconds"],
+        )
 
+    def _recover_session(self, row, delete_sql, delete_args, legacy_base=None):
         try:
             hb = _parse_timestamp(row["last_heartbeat"])
             st = _parse_timestamp(row["start_time"])
             elapsed = max(0, int((hb - st).total_seconds()))
-            if elapsed < int(row["min_session_seconds"]):
+            if elapsed == 0 or elapsed < int(row["min_session_seconds"]):
                 with self._conn:
-                    self._conn.execute("DELETE FROM active_session WHERE id=1")
+                    self._conn.execute(delete_sql, delete_args)
                 return
-            recovered_total = row["base_seconds"] + elapsed
 
             with self._conn:
                 self._ensure_project(row["project_path"], commit=False)
-                self._conn.execute(
-                    "UPDATE projects SET total_seconds=MAX(total_seconds, ?), "
-                    "last_accessed=? WHERE project_path=?",
-                    (recovered_total, _now(), row["project_path"]),
-                )
                 pid = self._project_id(row["project_path"])
-                if pid and elapsed > 0:
+                if legacy_base is None:
                     self._conn.execute(
-                        "INSERT INTO sessions "
-                        "(project_id, start_time, end_time, duration_seconds, recovered) "
-                        "VALUES (?,?,?,?,1)",
-                        (pid, row["start_time"], row["last_heartbeat"], elapsed),
+                        "UPDATE projects SET total_seconds=total_seconds + ? "
+                        "WHERE id=?",
+                        (elapsed, pid),
                     )
-                    self._add_daily_buckets(pid, row["start_time"], elapsed)
-                self._conn.execute("DELETE FROM active_session WHERE id=1")
+                else:
+                    # Older versions could have saved the total before crashing.
+                    self._conn.execute(
+                        "UPDATE projects SET total_seconds=MAX(total_seconds, ?) "
+                        "WHERE id=?",
+                        (int(legacy_base) + elapsed, pid),
+                    )
+                self._conn.execute(
+                    "INSERT INTO sessions "
+                    "(project_id, start_time, end_time, duration_seconds, recovered) "
+                    "VALUES (?,?,?,?,1)",
+                    (pid, row["start_time"], row["last_heartbeat"], elapsed),
+                )
+                self._add_daily_buckets(pid, row["start_time"], elapsed)
+                self._conn.execute(delete_sql, delete_args)
         except sqlite3.Error:
-            # The record itself may be valid: keep it so the next start retries,
-            # instead of letting a new session overwrite it.
+            # The record itself may be valid: keep it so the next start retries.
             _LOG.exception("The active session was kept for a later recovery.")
-            self.close()
             raise
         except Exception as exc:
-            error_message = f"{type(exc).__name__}: {exc}"
             _LOG.exception(
-                "Could not recover the active session for %s.",
-                row["project_path"],
+                "Could not recover the active session for %s.", row["project_path"]
             )
-            try:
-                with self._conn:
-                    self._conn.execute(
-                        "INSERT INTO recovery_errors "
-                        "(recorded_at, project_path, start_time, last_heartbeat, "
-                        "error_message) VALUES (?,?,?,?,?)",
-                        (
-                            _now(),
-                            row["project_path"],
-                            row["start_time"],
-                            row["last_heartbeat"],
-                            error_message,
-                        ),
-                    )
-                    self._conn.execute("DELETE FROM active_session WHERE id=1")
-            except sqlite3.Error:
-                _LOG.exception(
-                    "The failure could not be stored in recovery_errors either; "
-                    "the active session was kept."
+            with self._conn:
+                self._conn.execute(
+                    "INSERT INTO recovery_errors "
+                    "(recorded_at, project_path, start_time, last_heartbeat, "
+                    "error_message) VALUES (?,?,?,?,?)",
+                    (
+                        _now(),
+                        row["project_path"],
+                        row["start_time"],
+                        row["last_heartbeat"],
+                        f"{type(exc).__name__}: {exc}",
+                    ),
                 )
-                self.close()
-                raise
+                self._conn.execute(delete_sql, delete_args)
 
     # ── internal helpers ───────────────────────────────────────────────────────
 
@@ -572,12 +634,7 @@ class PersistenceManager:
         project_path = normalize_project_path(project_path)
         explicit_name = project_name
         if not project_name:
-            if project_path.startswith("__unsaved__"):
-                project_name = "Unsaved project"
-            else:
-                project_name = (
-                    os.path.splitext(os.path.basename(project_path))[0] or project_path
-                )
+            project_name = project_name_from_key(project_path)
 
         self._conn.execute(
             "INSERT OR IGNORE INTO projects "
@@ -752,18 +809,6 @@ class PersistenceManager:
 
     # ── public API – writes ────────────────────────────────────────────────────
 
-    def update_project_seconds(
-        self, project_path: str, total_seconds: int, project_name: str = None
-    ):
-        project_path = normalize_project_path(project_path)
-        self._ensure_project(project_path, project_name)
-        self._conn.execute(
-            "UPDATE projects SET total_seconds=?, last_accessed=? "
-            "WHERE project_path=?",
-            (total_seconds, _now(), project_path),
-        )
-        self._conn.commit()
-
     def reset_project_seconds(self, project_path: str):
         """Zera o contador e mantém as sessões como histórico não contabilizado."""
         project_path = normalize_project_path(project_path)
@@ -851,9 +896,9 @@ class PersistenceManager:
                 (merged, old_baseline + new_baseline, new_path),
             )
             self._conn.execute(
-                "UPDATE active_session SET project_path=?, base_seconds=? "
-                "WHERE project_path=?",
-                (new_path, merged, old_path),
+                "UPDATE instance_sessions SET project_path=? "
+                "WHERE instance_id=? AND project_path=?",
+                (new_path, self._instance_id, old_path),
             )
             if old_id and new_id:
                 self._conn.execute(
@@ -880,41 +925,29 @@ class PersistenceManager:
     # ── active session (crash guard) ───────────────────────────────────────────
 
     def begin_active_session(
-        self,
-        project_path: str,
-        base_seconds: int,
-        min_session_seconds: int = 0,
+        self, project_path: str, min_session_seconds: int = 0
     ) -> str:
-        project_path = normalize_project_path(project_path)
         now = _now()
-        self._conn.execute(
-            "INSERT OR REPLACE INTO active_session "
-            "(id, project_path, start_time, last_heartbeat, base_seconds, "
-            "min_session_seconds) VALUES (1,?,?,?,?,?)",
-            (
-                project_path,
-                now,
-                now,
-                base_seconds,
-                max(0, int(min_session_seconds)),
-            ),
-        )
-        self._conn.commit()
+        with self._conn:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO instance_sessions "
+                "(instance_id, project_path, start_time, last_heartbeat, "
+                "min_session_seconds) VALUES (?,?,?,?,?)",
+                (
+                    self._instance_id,
+                    normalize_project_path(project_path),
+                    now,
+                    now,
+                    max(0, int(min_session_seconds)),
+                ),
+            )
         return now
 
     def update_heartbeat(self):
-        self._conn.execute(
-            "UPDATE active_session SET last_heartbeat=? WHERE id=1",
-            (_now(),),
-        )
-        self._conn.commit()
-
-    def set_active_base_seconds(self, base_seconds: int):
-        """Keep crash recovery consistent after the project total is edited."""
         with self._conn:
             self._conn.execute(
-                "UPDATE active_session SET base_seconds=? WHERE id=1",
-                (int(base_seconds),),
+                "UPDATE instance_sessions SET last_heartbeat=? WHERE instance_id=?",
+                (_now(), self._instance_id),
             )
 
     def end_active_session(
@@ -922,24 +955,27 @@ class PersistenceManager:
         project_path: str,
         start_time_iso: str,
         duration_seconds: int,
-        total_seconds: int = None,
         project_name: str = None,
-    ):
-        """Record a finished session, its totals and the cleanup atomically."""
+    ) -> int:
+        """
+        Record a finished session, its totals and the cleanup atomically.
+        The duration is added to the stored total, which another window may have
+        changed meanwhile. Returns the new project total.
+        """
         project_path = normalize_project_path(project_path)
+        duration_seconds = max(0, int(duration_seconds))
         with self._conn:
             self._ensure_project(project_path, project_name, commit=False)
             pid = self._project_id(project_path)
-            if total_seconds is not None:
-                self._conn.execute(
-                    "UPDATE projects SET total_seconds=? WHERE id=?",
-                    (int(total_seconds), pid),
-                )
-            if pid and duration_seconds > 0:
+            if duration_seconds > 0:
                 end_time = (
                     _parse_timestamp(start_time_iso)
-                    + timedelta(seconds=int(duration_seconds))
+                    + timedelta(seconds=duration_seconds)
                 ).isoformat(timespec="seconds")
+                self._conn.execute(
+                    "UPDATE projects SET total_seconds=total_seconds + ? WHERE id=?",
+                    (duration_seconds, pid),
+                )
                 self._conn.execute(
                     "INSERT INTO sessions "
                     "(project_id, start_time, end_time, duration_seconds) "
@@ -947,7 +983,28 @@ class PersistenceManager:
                     (pid, start_time_iso, end_time, duration_seconds),
                 )
                 self._add_daily_buckets(pid, start_time_iso, duration_seconds)
-            self._conn.execute("DELETE FROM active_session")
+            self._delete_own_session()
+            total = self.get_project_seconds(project_path)
+        return total
+
+    def _delete_own_session(self):
+        self._conn.execute(
+            "DELETE FROM instance_sessions WHERE instance_id=?", (self._instance_id,)
+        )
+
+    def is_tracked_elsewhere(self, project_path: str) -> bool:
+        """True while another open QGIS window is tracking the project."""
+        rows = self._conn.execute(
+            "SELECT instance_id FROM instance_sessions "
+            "WHERE project_path=? AND instance_id<>?",
+            (normalize_project_path(project_path), self._instance_id),
+        ).fetchall()
+        for row in rows:
+            lock = FileLock(self._instance_lock_path(row["instance_id"]))
+            if not lock.acquire():
+                return True
+            lock.release()
+        return False
 
     def live_today_seconds(self, start_time_iso: str, duration_seconds: int) -> int:
         """Parcela de uma sessão ainda ativa pertencente ao dia local atual."""
@@ -974,8 +1031,8 @@ class PersistenceManager:
         )
 
     def clear_active_session(self):
-        self._conn.execute("DELETE FROM active_session")
-        self._conn.commit()
+        with self._conn:
+            self._delete_own_session()
 
     # ── export ─────────────────────────────────────────────────────────────────
 
@@ -1052,3 +1109,6 @@ class PersistenceManager:
         if self._conn:
             self._conn.close()
             self._conn = None
+        if self._instance_lock is not None:
+            self._instance_lock.release(remove=True)
+            self._instance_lock = None

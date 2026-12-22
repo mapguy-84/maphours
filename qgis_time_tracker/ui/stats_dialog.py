@@ -870,6 +870,8 @@ class StatsDialog(QDialog):
     # ── active project guard ──────────────────────────────────────────────────
 
     def _is_active_project(self, project_path: str) -> bool:
+        if self._db.is_tracked_elsewhere(project_path):
+            return True
         if not self._tracker:
             return False
         return (
