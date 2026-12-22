@@ -8,7 +8,9 @@ The plugin adds a small toolbar to QGIS so you can start, pause, stop, inspect s
 
 ## What is implemented
 
-- Per-project time tracking with independent totals for each `.qgs` or `.qgz` project
+- Per-project time tracking with independent totals for each `.qgs` or `.qgz` project,
+  and for projects stored in GeoPackage, PostgreSQL or Oracle
+- Safe use of several QGIS windows with the same profile
 - Start, pause, resume, and stop controls in a dedicated toolbar
 - Automatic persistence in SQLite
 - Transactional SQLite migrations with versioned backups
@@ -17,7 +19,8 @@ The plugin adds a small toolbar to QGIS so you can start, pause, stop, inspect s
 - Tracking for unsaved projects, with migration to the real file path after the first save
 - Independent history after `Save As`
 - Optional auto-start when a project is opened
-- Optional auto-pause after inactivity
+- Optional auto-pause after inactivity, with a resume button or automatic resume
+- Report by period, project and day, with CSV export
 - Optional auto-pause when QGIS loses focus or is minimized
 - Minimum session duration enforced during normal use and crash recovery
 - Sessions spanning midnight split across local calendar days
@@ -56,13 +59,17 @@ The plugin does not transmit, collect, upload, or share any tracking information
 CSV and JSON exports include project names and full file paths. Review them before
 sharing.
 
+For projects stored in a database, only the server, database, schema and project
+name are saved. User names and passwords are never stored.
+
 ## Known limitations
 
-- Do not run the plugin in two QGIS windows that use the same profile: both write
-  to the same database and sessions may be duplicated.
-- Projects stored in GeoPackage or PostgreSQL have not been tested and may be
-  treated as unsaved projects.
-- After an automatic pause, tracking must be resumed manually.
+- Each QGIS window tracks its own time. If two windows are tracking at once, both
+  periods are added to the totals.
+- All open windows must run version 0.5.0 or later. Older versions can still open
+  the database, but may duplicate sessions when used at the same time.
+- Projects in GeoPackage are covered by the automated tests. PostgreSQL and Oracle
+  projects are supported but have not been tested against a real server.
 - With the idle timeout disabled, time while the computer sleeps may be counted.
 
 ## Installation
@@ -112,6 +119,7 @@ The settings dialog currently supports:
 
 - idle timeout in minutes, including disabled mode
 - pause on focus loss or minimize
+- automatic resume when activity returns after inactivity
 - auto-start when opening a project
 - minimum session duration setting
 - notification when a session ends
@@ -126,7 +134,7 @@ The settings dialog currently supports:
 
 ## Statistics and data management
 
-The statistics dialog has three tabs:
+The statistics dialog has four tabs:
 
 ### Summary
 
@@ -148,6 +156,16 @@ The statistics dialog has three tabs:
 - see recovered sessions flagged in the table
 - delete individual sessions
 
+### Report
+
+- choose this week, this month, last month, this year or custom dates
+- filter by project and group by project, by day, or by day and project
+- see totals in hours and minutes and in decimal hours
+- export the displayed rows to CSV
+
+The report uses daily totals, so it includes time from before a timer reset and
+splits sessions that cross midnight.
+
 The dialog also supports exporting tracked data to CSV or JSON. Live sessions
 are included in the summary indicators, which continue updating while the
 statistics window is open.
@@ -164,7 +182,9 @@ The database schema includes:
 
 - `projects`: cumulative total per project
 - `sessions`: individual tracked sessions
-- `active_session`: the currently running session used for crash recovery
+- `instance_sessions`: the running session of each open QGIS window, used for crash
+  recovery
+- `active_session`: running session of versions up to 0.4, kept for compatibility
 - `daily_totals`: aggregated daily totals used by the summary views
 - `recovery_errors`: malformed active sessions preserved for diagnosis
 

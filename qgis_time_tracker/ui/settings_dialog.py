@@ -92,6 +92,14 @@ class SettingsDialog(QDialog):
             self._t("Pause when QGIS is minimized or loses focus")
         )
         form.addRow(self._chk_focus)
+
+        self._chk_resume = QCheckBox(
+            self._t("Resume automatically after inactivity")
+        )
+        self._chk_resume.setToolTip(
+            self._t("When disabled, a message offers a button to resume.")
+        )
+        form.addRow(self._chk_resume)
         root.addWidget(grp_pause)
 
         # ── Auto-Start ────────────────────────────────────────────────────────
@@ -208,6 +216,7 @@ class SettingsDialog(QDialog):
     def _load(self):
         self._spin_idle.setValue(self._cfg.idle_timeout_minutes)
         self._chk_focus.setChecked(self._cfg.pause_on_focus_loss)
+        self._chk_resume.setChecked(self._cfg.auto_resume_after_idle)
         self._chk_autostart.setChecked(self._cfg.auto_start_on_open)
         self._spin_min_session.setValue(self._cfg.min_session_seconds)
         self._sld_min_session.setValue(self._cfg.min_session_seconds)
@@ -222,6 +231,7 @@ class SettingsDialog(QDialog):
     def _save(self):
         self._cfg.idle_timeout_minutes = self._spin_idle.value()
         self._cfg.pause_on_focus_loss = self._chk_focus.isChecked()
+        self._cfg.auto_resume_after_idle = self._chk_resume.isChecked()
         self._cfg.auto_start_on_open = self._chk_autostart.isChecked()
         self._cfg.min_session_seconds = self._spin_min_session.value()
         self._cfg.notify_on_session_end = self._chk_notify_session.isChecked()

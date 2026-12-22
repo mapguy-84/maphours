@@ -8,6 +8,7 @@ Keyboard shortcut
                 even when the toolbar widget does not have focus.
 """
 
+from qgis.core import Qgis
 from qgis.PyQt.QtCore import QPoint, Qt
 from qgis.PyQt.QtGui import QFont, QFontDatabase, QFontMetrics, QKeySequence
 from qgis.PyQt.QtWidgets import (
@@ -222,6 +223,7 @@ class TrackerWidget(QWidget):
         self._tracker = tracker
         self._db = persistence
         self._cfg = settings
+        self._resume_message = None
         self._build_ui()
         self._wire()
         self._on_project_changed(self._tracker.project_name)
@@ -344,6 +346,8 @@ class TrackerWidget(QWidget):
         self._tracker.project_changed.connect(self._on_project_changed)
         self._tracker.settings_changed.connect(self._refresh_visibility)
 
+        self._tracker.returned_from_idle.connect(self._offer_resume)
+
         if hasattr(self._tracker, "session_completed"):
             self._tracker.session_completed.connect(self._on_session_completed)
 
@@ -377,6 +381,34 @@ class TrackerWidget(QWidget):
     def _on_state(self, state_name: str):
         state = TrackerState(state_name)
         self._apply_state(state)
+        if state != TrackerState.PAUSED:
+            self._dismiss_resume_message()
+
+    def _offer_resume(self):
+        """Ask whether to resume after an idle pause."""
+        self._dismiss_resume_message()
+        try:
+            bar = iface.messageBar()
+            message = bar.createMessage(
+                self._t("Time Tracker"), self._t("Tracking was paused by inactivity.")
+            )
+            button = QPushButton(self._t("Resume"))
+            button.clicked.connect(self._tracker.resume)
+            message.layout().addWidget(button)
+            self._resume_message = bar.pushWidget(message, Qgis.MessageLevel.Info)
+        except (AttributeError, RuntimeError):
+            # The message bar may be unavailable while QGIS starts or closes.
+            return
+
+    def _dismiss_resume_message(self):
+        message, self._resume_message = self._resume_message, None
+        if message is None:
+            return
+        try:
+            iface.messageBar().popWidget(message)
+        except (AttributeError, RuntimeError):
+            # The user may have closed the message already.
+            return
 
     def _on_project_changed(self, name: str):
         if not name:

@@ -67,6 +67,8 @@ class TimeTracker(QObject):
                               the session duration in seconds.
     daily_updated(int)      – emitted every minute while RUNNING with today's
                               total seconds across all projects; used by progress bar.
+    returned_from_idle()    – emitted once when activity returns after an idle
+                              pause and automatic resume is disabled.
     """
 
     time_updated = pyqtSignal(int)
@@ -75,6 +77,7 @@ class TimeTracker(QObject):
     settings_changed = pyqtSignal()
     session_completed = pyqtSignal(int)
     daily_updated = pyqtSignal(int)
+    returned_from_idle = pyqtSignal()
 
     # ── construction ──────────────────────────────────────────────────────────
 
@@ -91,6 +94,7 @@ class TimeTracker(QObject):
         self._project_name = None
         self._unsaved_key = None
         self._pause_reason = None
+        self._idle_return_notified = False
         self._daily_tick_count = 0  # counts 1-s ticks; emits daily_updated every 60
 
         self._display_timer = QTimer(self)
@@ -209,6 +213,7 @@ class TimeTracker(QObject):
 
         self._state = TrackerState.RUNNING
         self._pause_reason = None
+        self._idle_return_notified = False
         self._display_timer.start()
         self._heartbeat_timer.start()
 
@@ -288,6 +293,22 @@ class TimeTracker(QObject):
         ):
             self._check_idle()
         self._last_activity_ts = now
+        if self._state == TrackerState.PAUSED and self._pause_reason == "idle":
+            self._on_idle_return()
+
+    def _on_idle_return(self):
+        if self._idle_return_notified:
+            return
+        if getattr(self._cfg, "auto_resume_after_idle", False):
+            self.start()
+        else:
+            self._idle_return_notified = True
+            self.returned_from_idle.emit()
+
+    def resume(self):
+        """Continue a paused session; ignored in any other state."""
+        if self._state == TrackerState.PAUSED:
+            self.start()
 
     def current_seconds(self) -> int:
         if self._state == TrackerState.RUNNING and self._session_start_ts is not None:
@@ -306,6 +327,23 @@ class TimeTracker(QObject):
         if elapsed and self._session_start_iso:
             db_today += self._db.live_today_seconds(self._session_start_iso, elapsed)
         return db_today
+
+    def live_period_rows(self):
+        """Running session in the format of persistence.get_period_rows()."""
+        elapsed = self.running_elapsed_seconds()
+        if not elapsed or not self._session_start_iso:
+            return []
+        return [
+            {
+                "date": work_date,
+                "project_name": self._project_name,
+                "project_path": self._project_key,
+                "seconds": seconds,
+            }
+            for work_date, seconds in self._db.live_daily_seconds(
+                self._session_start_iso, elapsed
+            )
+        ]
 
     def current_week_seconds(self) -> int:
         total = self._db.get_current_week_seconds()

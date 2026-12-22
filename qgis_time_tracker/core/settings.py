@@ -16,6 +16,7 @@ _PREFIX = "TimeTrackerPlugin"
 _DEFAULTS = {
     "idle_timeout_minutes": 10,
     "pause_on_focus_loss": False,
+    "auto_resume_after_idle": False,
     "auto_start_on_open": False,
     "confirm_on_reset": True,
     "show_project_name": False,
@@ -85,6 +86,14 @@ class TrackerSettings:
     @pause_on_focus_loss.setter
     def pause_on_focus_loss(self, v: bool):
         _set("pause_on_focus_loss", bool(v))
+
+    @property
+    def auto_resume_after_idle(self) -> bool:
+        return _get("auto_resume_after_idle")
+
+    @auto_resume_after_idle.setter
+    def auto_resume_after_idle(self, v: bool):
+        _set("auto_resume_after_idle", bool(v))
 
     @property
     def auto_start_on_open(self) -> bool:

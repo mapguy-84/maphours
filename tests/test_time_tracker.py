@@ -320,6 +320,7 @@ class _TrackerDatabase:
 class _TrackerConfiguration:
     idle_timeout_minutes = 0
     auto_start_on_open = False
+    auto_resume_after_idle = False
     min_session_seconds = 0
     pause_on_focus_loss = False
     show_project_name = False
@@ -464,10 +465,10 @@ def test_toolbar_defaults_to_english_and_supports_portuguese(qgis_application):
 
 
 def test_statistics_items_sort_by_numeric_value(qgis_application):
-    from qgis_time_tracker.ui.stats_dialog import _SortItem
+    from qgis_time_tracker.ui.table_helpers import SortItem
 
-    short = _SortItem("99:00:00", 99 * 3600)
-    long = _SortItem("100:00:00", 100 * 3600)
+    short = SortItem("99:00:00", 99 * 3600)
+    long = SortItem("100:00:00", 100 * 3600)
 
     assert short < long
 
@@ -1091,3 +1092,157 @@ def test_geopackage_project_is_tracked_like_a_file(qgis_application, tmp_path):
         disconnect()
         project.clear()
         database.close()
+
+
+@pytest.mark.parametrize("automatic", [False, True])
+def test_return_after_idle_offers_or_resumes(qgis_application, tmp_path, automatic):
+    database, tracker = _real_tracker(
+        tmp_path, idle_timeout_minutes=10, auto_resume_after_idle=automatic
+    )
+    offers = []
+    tracker.returned_from_idle.connect(lambda: offers.append(True))
+    tracker.start()
+    tracker._session_start_ts -= 3600
+    tracker._last_activity_ts -= 3600
+    tracker._check_idle()
+    assert tracker.state == TrackerState.PAUSED
+    tracker.record_activity()
+    tracker.record_activity()
+
+    if automatic:
+        assert tracker.state == TrackerState.RUNNING
+        assert offers == []
+    else:
+        assert tracker.state == TrackerState.PAUSED
+        assert offers == [True]
+        tracker.resume()
+        assert tracker.state == TrackerState.RUNNING
+    assert 600 <= tracker.current_seconds() <= 601
+    tracker.pause()
+    tracker.record_activity()
+    assert tracker.state == TrackerState.PAUSED
+    database.close()
+
+
+def test_resume_message_button_and_dismissal(
+    qgis_application, tmp_path, monkeypatch
+):
+    from qgis.gui import QgsMessageBar
+    from qgis.PyQt.QtWidgets import QPushButton
+
+    from qgis_time_tracker.ui import toolbar_widget
+
+    class Interface:
+        bar = QgsMessageBar()
+
+        def messageBar(self):
+            return self.bar
+
+    interface = Interface()
+    monkeypatch.setattr(toolbar_widget, "iface", interface)
+    database, tracker = _real_tracker(tmp_path, idle_timeout_minutes=10)
+    widget = toolbar_widget.TrackerWidget(tracker, database, tracker._cfg)
+    tracker.start()
+    tracker._session_start_ts -= 3600
+    tracker._last_activity_ts -= 3600
+    tracker.record_activity()
+
+    message = widget._resume_message
+    assert message is not None
+    button = next(
+        item for item in message.findChildren(QPushButton) if item.text() == "Resume"
+    )
+    button.click()
+    assert tracker.state == TrackerState.RUNNING
+    assert widget._resume_message is None
+    tracker.stop()
+    widget.deleteLater()
+    database.close()
+
+
+def test_period_report_groups_filters_and_exports(qgis_application, tmp_path):
+    from qgis.PyQt.QtCore import QDate
+
+    from qgis_time_tracker.core.report import write_report_csv
+    from qgis_time_tracker.ui.report_tab import ReportTab
+
+    database, tracker = _real_tracker(tmp_path)
+    noon = datetime.combine(date(2026, 7, 10), time(12)).astimezone()
+    for days, path, seconds in (
+        (0, "/projetos/a.qgz", 3600),
+        (0, "/projetos/b.qgz", 1800),
+        (1, "/projetos/a.qgz", 900),
+        (40, "/projetos/a.qgz", 7200),
+    ):
+        start = (noon + timedelta(days=days)).isoformat()
+        database.end_active_session(path, start, seconds)
+
+    report = ReportTab(database, tracker, "pt")
+    report._start.setDate(QDate(2026, 7, 1))
+    report._end.setDate(QDate(2026, 7, 31))
+    assert report._period.currentData() == "custom"
+    assert [(g["project_name"], g["seconds"]) for g in report._groups] == [
+        ("a", 4500),
+        ("b", 1800),
+    ]
+    assert report._total.text() == "Total no período: 01:45:00 (1,75 h)"
+
+    report._grouping.setCurrentIndex(report._grouping.findData("day"))
+    assert [(g["date"], g["seconds"]) for g in report._groups] == [
+        ("2026-07-10", 5400),
+        ("2026-07-11", 900),
+    ]
+    assert report._table.item(0, 0).text() == "10/07/2026"
+
+    second_project = normalize_project_path("/projetos/b.qgz")
+    report._project.setCurrentIndex(report._project.findData(second_project))
+    assert [g["seconds"] for g in report._groups] == [1800]
+    report.reload()
+    assert report._project.currentData() == second_project
+
+    output = tmp_path / "report.csv"
+    write_report_csv(str(output), report._groups, "day")
+    assert output.read_text(encoding="utf-8-sig").splitlines() == [
+        "date,seconds,time_hms,hours",
+        "2026-07-10,1800,00:30:00,0.50",
+    ]
+    report.deleteLater()
+    database.close()
+
+
+def test_report_includes_the_running_session(qgis_application, tmp_path):
+    from qgis_time_tracker.ui.report_tab import ReportTab
+
+    database, tracker = _real_tracker(tmp_path)
+    tracker.start()
+    tracker._session_start_ts -= 30
+    report = ReportTab(database, tracker)
+    assert 30 <= sum(group["seconds"] for group in report._groups) <= 31
+    tracker.stop()
+    report.deleteLater()
+    database.close()
+
+
+def test_report_periods():
+    from qgis_time_tracker.ui.report_tab import period_dates
+
+    today = date(2026, 3, 4)
+    assert period_dates("week", today) == (date(2026, 3, 2), today)
+    assert period_dates("month", today) == (date(2026, 3, 1), today)
+    assert period_dates("last_month", today) == (date(2026, 2, 1), date(2026, 2, 28))
+    assert period_dates("year", today) == (date(2026, 1, 1), today)
+
+
+def test_statistics_show_the_newest_sessions_first(qgis_application, tmp_path):
+    from qgis_time_tracker.ui.stats_dialog import StatsDialog
+
+    database = PersistenceManager(str(tmp_path / "profile"))
+    for day, name in ((10, "b"), (12, "c"), (11, "a")):
+        database.end_active_session(
+            f"/projetos/{name}.qgz", f"2026-07-{day}T12:00:00+00:00", 60
+        )
+    dialog = StatsDialog(database, settings=_TrackerConfiguration())
+    for table in (dialog._recent_tbl, dialog._sess_tbl):
+        assert [table.item(row, 0).text() for row in range(3)] == ["c", "a", "b"]
+    dialog.deleteLater()
+    database.close()

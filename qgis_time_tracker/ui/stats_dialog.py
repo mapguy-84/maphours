@@ -6,16 +6,14 @@ StatsDialog – statistics and data-management dialog.
 import os
 from datetime import datetime
 
-from qgis.PyQt.QtCore import QTimer, Qt
+from qgis.PyQt.QtCore import QTimer
 from qgis.PyQt.QtGui import QColor
 from qgis.PyQt.QtWidgets import (
-    QAbstractItemView,
     QApplication,
     QDialog,
     QFileDialog,
     QFrame,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -29,63 +27,27 @@ from qgis.PyQt.QtWidgets import (
 )
 
 from ..core.i18n import tr
-
-# ── Qt5 / Qt6 enum compat ──────────────────────────────────────────────────────
-
-
-def _qt(root, *chain, fallback=None):
-    obj = root
-    for attr in chain:
-        obj = getattr(obj, attr, None)
-        if obj is None:
-            return fallback
-    return obj if obj is not None else fallback
-
-
-def _user_role():
-    return _qt(Qt, "ItemDataRole", "UserRole") or _qt(Qt, "UserRole")
-
-
-def _align_center():
-    return _qt(Qt, "AlignmentFlag", "AlignCenter") or _qt(Qt, "AlignCenter")
-
-
-def _no_edit():
-    if hasattr(QAbstractItemView, "NoEditTriggers"):
-        return QAbstractItemView.NoEditTriggers
-    if hasattr(QAbstractItemView, "EditTrigger"):
-        return QAbstractItemView.EditTrigger.NoEditTriggers
-    raise AttributeError("Could not resolve NoEditTriggers")
-
-
-def _select_rows():
-    return _qt(QAbstractItemView, "SelectionBehavior", "SelectRows") or _qt(
-        QTableWidget, "SelectRows"
-    )
-
-
-def _single_sel():
-    return _qt(QAbstractItemView, "SelectionMode", "SingleSelection") or _qt(
-        QTableWidget, "SingleSelection"
-    )
-
-
-def _resize_contents():
-    return _qt(QHeaderView, "ResizeMode", "ResizeToContents") or _qt(
-        QHeaderView, "ResizeToContents"
-    )
-
-
-def _stretch():
-    return _qt(QHeaderView, "ResizeMode", "Stretch") or _qt(QHeaderView, "Stretch")
+from .report_tab import ReportTab
+from .table_helpers import (
+    SortItem,
+    align_center,
+    descending,
+    no_edit,
+    qt_enum,
+    resize_contents,
+    select_rows,
+    single_selection,
+    stretch,
+    user_role,
+)
 
 
 def _mb_yes():
-    return _qt(QMessageBox, "StandardButton", "Yes") or _qt(QMessageBox, "Yes")
+    return qt_enum(QMessageBox, "StandardButton", "Yes") or qt_enum(QMessageBox, "Yes")
 
 
 def _mb_cancel():
-    return _qt(QMessageBox, "StandardButton", "Cancel") or _qt(QMessageBox, "Cancel")
+    return qt_enum(QMessageBox, "StandardButton", "Cancel") or qt_enum(QMessageBox, "Cancel")
 
 
 # ── helpers ─────────────────────────────────────────────────────────────────────
@@ -131,25 +93,15 @@ def _datetime_sort_value(value) -> float:
         return 0
 
 
-class _SortItem(QTableWidgetItem):
-    def __init__(self, text, sort_value):
-        super().__init__(text)
-        self._sort_value = sort_value
-
-    def __lt__(self, other):
-        if isinstance(other, _SortItem):
-            return self._sort_value < other._sort_value
-        return super().__lt__(other)
-
-
 # ── summary tab helpers ─────────────────────────────────────────────────────────
 
+# Single-hue blue scale: steps differ in lightness, readable by colour-blind users.
 _HEAT_COLOURS = [
     "#ebedf0",  # 0  – no activity
-    "#9be9a8",  # 1  – light
-    "#40c463",  # 2  – moderate
-    "#30a14e",  # 3  – active
-    "#216e39",  # 4  – very active
+    "#c6dbef",  # 1  – light
+    "#6baed6",  # 2  – moderate
+    "#2171b5",  # 3  – active
+    "#08306b",  # 4  – very active
 ]
 
 
@@ -203,6 +155,10 @@ class StatsDialog(QDialog):
 
         # ── Sessions tab ──────────────────────────────────────────────────────
         tabs.addTab(self._build_sessions_tab(), self._t("Session history"))
+
+        # ── Report tab ────────────────────────────────────────────────────────
+        self._report = ReportTab(self._db, self._tracker, self._language)
+        tabs.addTab(self._report, self._t("Report"))
 
         root.addWidget(tabs)
 
@@ -312,12 +268,13 @@ class StatsDialog(QDialog):
             ]
         )
         hdr = self._recent_tbl.horizontalHeader()
-        hdr.setSectionResizeMode(0, _stretch())
-        hdr.setSectionResizeMode(1, _resize_contents())
-        hdr.setSectionResizeMode(2, _resize_contents())
-        hdr.setSectionResizeMode(3, _resize_contents())
-        self._recent_tbl.setEditTriggers(_no_edit())
-        self._recent_tbl.setSelectionBehavior(_select_rows())
+        hdr.setSectionResizeMode(0, stretch())
+        hdr.setSectionResizeMode(1, resize_contents())
+        hdr.setSectionResizeMode(2, resize_contents())
+        hdr.setSectionResizeMode(3, resize_contents())
+        hdr.setSortIndicator(1, descending())
+        self._recent_tbl.setEditTriggers(no_edit())
+        self._recent_tbl.setSelectionBehavior(select_rows())
         self._recent_tbl.setAlternatingRowColors(True)
         self._recent_tbl.verticalHeader().setVisible(False)
         self._recent_tbl.setMaximumHeight(180)
@@ -381,14 +338,15 @@ class StatsDialog(QDialog):
             ]
         )
         hdr = self._proj_tbl.horizontalHeader()
-        hdr.setSectionResizeMode(0, _resize_contents())
-        hdr.setSectionResizeMode(1, _stretch())
-        hdr.setSectionResizeMode(2, _resize_contents())
-        hdr.setSectionResizeMode(3, _resize_contents())
-        hdr.setSectionResizeMode(4, _resize_contents())
-        self._proj_tbl.setEditTriggers(_no_edit())
-        self._proj_tbl.setSelectionBehavior(_select_rows())
-        self._proj_tbl.setSelectionMode(_single_sel())
+        hdr.setSectionResizeMode(0, resize_contents())
+        hdr.setSectionResizeMode(1, stretch())
+        hdr.setSectionResizeMode(2, resize_contents())
+        hdr.setSectionResizeMode(3, resize_contents())
+        hdr.setSectionResizeMode(4, resize_contents())
+        hdr.setSortIndicator(4, descending())
+        self._proj_tbl.setEditTriggers(no_edit())
+        self._proj_tbl.setSelectionBehavior(select_rows())
+        self._proj_tbl.setSelectionMode(single_selection())
         self._proj_tbl.setAlternatingRowColors(True)
         self._proj_tbl.verticalHeader().setVisible(False)
         self._proj_tbl.setSortingEnabled(True)
@@ -454,14 +412,15 @@ class StatsDialog(QDialog):
             ]
         )
         shdr = self._sess_tbl.horizontalHeader()
-        shdr.setSectionResizeMode(0, _stretch())
-        shdr.setSectionResizeMode(1, _resize_contents())
-        shdr.setSectionResizeMode(2, _resize_contents())
-        shdr.setSectionResizeMode(3, _resize_contents())
-        shdr.setSectionResizeMode(4, _resize_contents())
-        self._sess_tbl.setEditTriggers(_no_edit())
-        self._sess_tbl.setSelectionBehavior(_select_rows())
-        self._sess_tbl.setSelectionMode(_single_sel())
+        shdr.setSectionResizeMode(0, stretch())
+        shdr.setSectionResizeMode(1, resize_contents())
+        shdr.setSectionResizeMode(2, resize_contents())
+        shdr.setSectionResizeMode(3, resize_contents())
+        shdr.setSectionResizeMode(4, resize_contents())
+        shdr.setSortIndicator(1, descending())
+        self._sess_tbl.setEditTriggers(no_edit())
+        self._sess_tbl.setSelectionBehavior(select_rows())
+        self._sess_tbl.setSelectionMode(single_selection())
         self._sess_tbl.setAlternatingRowColors(True)
         self._sess_tbl.verticalHeader().setVisible(False)
         self._sess_tbl.setSortingEnabled(True)
@@ -494,6 +453,7 @@ class StatsDialog(QDialog):
         self._load_summary()
         self._load_projects()
         self._load_sessions()
+        self._report.reload()
         self._update_grand_total()
 
     # ── summary loading ───────────────────────────────────────────────────────
@@ -551,16 +511,16 @@ class StatsDialog(QDialog):
             self._recent_tbl.setItem(
                 r,
                 1,
-                _SortItem(
+                SortItem(
                     _display_datetime(s["start_time"], self._language),
                     _datetime_sort_value(s["start_time"]),
                 ),
             )
-            di = _SortItem(_fmt(s["duration_seconds"]), s["duration_seconds"])
-            di.setTextAlignment(_align_center())
+            di = SortItem(_fmt(s["duration_seconds"]), s["duration_seconds"])
+            di.setTextAlignment(align_center())
             self._recent_tbl.setItem(r, 2, di)
             ri = QTableWidgetItem("✓" if s["recovered"] else "")
-            ri.setTextAlignment(_align_center())
+            ri.setTextAlignment(align_center())
             self._recent_tbl.setItem(r, 3, ri)
         self._recent_tbl.setSortingEnabled(True)
 
@@ -645,6 +605,7 @@ class StatsDialog(QDialog):
             current += timedelta(days=1)
 
         if week_col.count() > 0:
+            week_col.addStretch()
             grid_lay.addLayout(week_col)
 
         grid_lay.addStretch()
@@ -695,7 +656,7 @@ class StatsDialog(QDialog):
         if selected_path:
             for r in range(self._proj_tbl.rowCount()):
                 item = self._proj_tbl.item(r, 0)
-                if item and item.data(_user_role()) == selected_path:
+                if item and item.data(user_role()) == selected_path:
                     self._proj_tbl.selectRow(r)
                     break
 
@@ -706,7 +667,7 @@ class StatsDialog(QDialog):
         name_item = QTableWidgetItem(
             self._project_display_name(p["project_name"] or "—")
         )
-        name_item.setData(_user_role(), p["project_path"])
+        name_item.setData(user_role(), p["project_path"])
 
         is_active = p["project_path"] == active_key
         if is_active:
@@ -722,18 +683,18 @@ class StatsDialog(QDialog):
         displayed_total = p["total_seconds"]
         if is_active and self._tracker:
             displayed_total += self._tracker.running_elapsed_seconds()
-        ti = _SortItem(_fmt(displayed_total), displayed_total)
-        ti.setTextAlignment(_align_center())
+        ti = SortItem(_fmt(displayed_total), displayed_total)
+        ti.setTextAlignment(align_center())
         self._proj_tbl.setItem(r, 2, ti)
 
-        sc = _SortItem(str(p["session_count"]), p["session_count"])
-        sc.setTextAlignment(_align_center())
+        sc = SortItem(str(p["session_count"]), p["session_count"])
+        sc.setTextAlignment(align_center())
         self._proj_tbl.setItem(r, 3, sc)
 
         self._proj_tbl.setItem(
             r,
             4,
-            _SortItem(
+            SortItem(
                 _display_datetime(p["last_accessed"], self._language),
                 _datetime_sort_value(p["last_accessed"]),
             ),
@@ -753,7 +714,7 @@ class StatsDialog(QDialog):
                 s["project_name"] or os.path.basename(s["project_path"])
             )
             name_item = QTableWidgetItem(name)
-            name_item.setData(_user_role(), s["id"])
+            name_item.setData(user_role(), s["id"])
 
             if s["recovered"]:
                 name_item.setForeground(QColor("#c0392b"))
@@ -763,7 +724,7 @@ class StatsDialog(QDialog):
             self._sess_tbl.setItem(
                 r,
                 1,
-                _SortItem(
+                SortItem(
                     _display_datetime(s["start_time"], self._language),
                     _datetime_sort_value(s["start_time"]),
                 ),
@@ -771,18 +732,18 @@ class StatsDialog(QDialog):
             self._sess_tbl.setItem(
                 r,
                 2,
-                _SortItem(
+                SortItem(
                     _display_datetime(s["end_time"], self._language),
                     _datetime_sort_value(s["end_time"]),
                 ),
             )
 
-            di = _SortItem(_fmt(s["duration_seconds"]), s["duration_seconds"])
-            di.setTextAlignment(_align_center())
+            di = SortItem(_fmt(s["duration_seconds"]), s["duration_seconds"])
+            di.setTextAlignment(align_center())
             self._sess_tbl.setItem(r, 3, di)
 
             ri = QTableWidgetItem("✓" if s["recovered"] else "")
-            ri.setTextAlignment(_align_center())
+            ri.setTextAlignment(align_center())
             self._sess_tbl.setItem(r, 4, ri)
 
         total_secs = sum(s["duration_seconds"] for s in sessions)
@@ -800,7 +761,7 @@ class StatsDialog(QDialog):
         if selected_id is not None:
             for r in range(self._sess_tbl.rowCount()):
                 item = self._sess_tbl.item(r, 0)
-                if item and item.data(_user_role()) == selected_id:
+                if item and item.data(user_role()) == selected_id:
                     self._sess_tbl.selectRow(r)
                     break
 
@@ -839,14 +800,14 @@ class StatsDialog(QDialog):
         if row < 0:
             return None
         item = self._proj_tbl.item(row, 0)
-        return item.data(_user_role()) if item else None
+        return item.data(user_role()) if item else None
 
     def _selected_session_id(self):
         row = self._sess_tbl.currentRow() if hasattr(self, "_sess_tbl") else -1
         if row < 0:
             return None
         item = self._sess_tbl.item(row, 0)
-        return item.data(_user_role()) if item else None
+        return item.data(user_role()) if item else None
 
     def _on_proj_selection(self):
         has = len(self._proj_tbl.selectedItems()) > 0
@@ -977,7 +938,7 @@ class StatsDialog(QDialog):
             return
 
         name_item = self._sess_tbl.item(row, 0)
-        session_id = name_item.data(_user_role())
+        session_id = name_item.data(user_role())
         proj_name = name_item.text()
         start_time = self._sess_tbl.item(row, 1).text()
         duration = self._sess_tbl.item(row, 3).text()

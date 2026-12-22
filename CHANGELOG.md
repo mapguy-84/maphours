@@ -18,6 +18,14 @@
 - Abrir projetos com início automático não cria mais registros vazios.
 - Corrigidos o mapa de atividade ao atualizar e as confirmações com marcação HTML.
 - Versão mínima declarada do QGIS passa a ser a 3.22.
+- Várias janelas do QGIS no mesmo perfil não duplicam mais as sessões.
+- Projetos em GeoPackage, PostgreSQL e Oracle têm histórico próprio, sem armazenar
+  usuário ou senha.
+- Após uma pausa por inatividade, uma mensagem oferece a retomada, que também pode
+  ser automática.
+- Nova aba de relatório por período, projeto e dia, com exportação para CSV.
+- O mapa de atividade usa uma escala azul, legível para pessoas daltônicas.
+- Testes automáticos no GitHub para o QGIS 3.22, 3.44 e 4.4.
 - As datas seguem o idioma escolhido, com o formato ISO em inglês.
 
 ## 0.4.0

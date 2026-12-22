@@ -725,6 +725,23 @@ class PersistenceManager:
         ).fetchall()
         return rows
 
+    def get_period_rows(self, start: str, end: str):
+        """Daily seconds per project between two ISO dates, both included."""
+        return [
+            dict(row)
+            for row in self._conn.execute(
+                "SELECT d.work_date AS date, p.project_name, p.project_path, "
+                "d.day_seconds AS seconds "
+                "FROM daily_totals d JOIN projects p ON p.id=d.project_id "
+                "WHERE d.work_date BETWEEN ? AND ? AND d.day_seconds > 0",
+                (start, end),
+            )
+        ]
+
+    def live_daily_seconds(self, start_time_iso: str, duration_seconds: int):
+        """Split a running session into (ISO date, seconds) pairs."""
+        return _split_daily_seconds(start_time_iso, duration_seconds)
+
     def get_weekly_totals(self, weeks: int = 12):
         """
         Returns weekly totals (Mon–Sun) for the last `weeks` weeks.
