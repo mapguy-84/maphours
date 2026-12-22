@@ -229,7 +229,7 @@ class TimeTrackerPlugin:
             try:
                 sig.disconnect(slot)
             except (TypeError, RuntimeError):
-                # O sinal pode já ter sido destruído durante o encerramento do QGIS.
+                # The signal may already be gone while QGIS is closing.
                 continue
 
         if self._toolbar:

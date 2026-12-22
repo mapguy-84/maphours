@@ -18,4 +18,4 @@ def qgis_application():
     if created_here:
         app.initQgis()
     yield app
-    # Não encerra uma instância criada pelo runner QGIS.
+    # Do not close an instance created by the QGIS test runner.

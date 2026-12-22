@@ -434,7 +434,7 @@ class TrackerWidget(QWidget):
                 self._t("Session ended – duration: {duration}", duration=_fmt(elapsed)),
             )
         except (AttributeError, RuntimeError):
-            # A barra de mensagens pode já ter sido destruída no encerramento.
+            # The message bar may already be gone while QGIS is closing.
             return
 
     def _on_daily_updated(self, today_secs: int):

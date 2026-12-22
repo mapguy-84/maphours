@@ -68,7 +68,7 @@ def _parse_timestamp(value: str) -> datetime:
 
 
 def _split_daily_seconds(start_time_iso: str, duration_seconds: int):
-    """Divide uma duração entre os dias civis do fuso horário local."""
+    """Split a duration between calendar days in the local time zone."""
     remaining = max(0, int(duration_seconds))
     if remaining == 0:
         return []
@@ -316,7 +316,7 @@ class PersistenceManager:
             current = 2
 
         if current < 3:
-            # v3 – permite zerar o contador sem apagar o histórico de sessões.
+            # v3 – allow resetting the timer without deleting the session history.
             try:
                 self._conn.execute("BEGIN IMMEDIATE")
                 columns = {
@@ -336,7 +336,7 @@ class PersistenceManager:
             current = 3
 
         if current < 4:
-            # v4 – recuperações após falha também respeitam a duração mínima.
+            # v4 – crash recovery also enforces the minimum duration.
             try:
                 self._conn.execute("BEGIN IMMEDIATE")
                 columns = {
@@ -356,7 +356,7 @@ class PersistenceManager:
             current = 4
 
         if current < 5:
-            # v5 – reconcilia resets feitos por versões que mantinham sessões.
+            # v5 – reconcile resets made by versions that kept the sessions.
             try:
                 self._conn.execute("BEGIN IMMEDIATE")
                 columns = {
@@ -378,12 +378,12 @@ class PersistenceManager:
             current = 5
 
         if current < 6:
-            # v6 – consolida caminhos equivalentes, especialmente no Windows.
+            # v6 – merge equivalent paths, especially on Windows.
             self._commit_migration(6, self._normalize_all_project_paths)
             current = 6
 
         if current < 7:
-            # recovery_errors é criado por _init_schema para bancos antigos.
+            # _init_schema creates recovery_errors in older databases.
             self._commit_migration(7)
             current = 7
 
@@ -483,7 +483,7 @@ class PersistenceManager:
         self._conn.execute("DELETE FROM projects WHERE id=?", (source_id,))
 
     def _reconcile_legacy_project_totals(self):
-        """Preserva contadores antigos sem voltar a contabilizar sessões resetadas."""
+        """Keep old totals without counting sessions from before a reset again."""
         projects = self._conn.execute(
             "SELECT id, total_seconds FROM projects"
         ).fetchall()
@@ -767,7 +767,7 @@ class PersistenceManager:
         ]
 
     def get_current_week_seconds(self) -> int:
-        """Total registrado desde a segunda-feira da semana local atual."""
+        """Total recorded since Monday of the current local week."""
         today = date.today()
         week_start = (today - timedelta(days=today.weekday())).isoformat()
         row = self._conn.execute(
@@ -805,14 +805,14 @@ class PersistenceManager:
         return streak
 
     def get_recovery_errors(self):
-        """Falhas de recuperação preservadas para diagnóstico e aviso ao usuário."""
+        """Recovery failures preserved for diagnosis and user warnings."""
         return self._conn.execute(
             "SELECT id, recorded_at, project_path, start_time, last_heartbeat, "
             "error_message FROM recovery_errors ORDER BY id DESC"
         ).fetchall()
 
     def consume_recovery_errors(self):
-        """Retorna avisos ainda não exibidos e os marca como notificados."""
+        """Return warnings not shown yet and mark them as notified."""
         with self._conn:
             rows = self._conn.execute(
                 "SELECT id, recorded_at, project_path, start_time, last_heartbeat, "
@@ -827,7 +827,7 @@ class PersistenceManager:
     # ── public API – writes ────────────────────────────────────────────────────
 
     def reset_project_seconds(self, project_path: str):
-        """Zera o contador e mantém as sessões como histórico não contabilizado."""
+        """Reset the timer and keep its sessions as uncounted history."""
         project_path = normalize_project_path(project_path)
         with self._conn:
             project_id = self._project_id(project_path)
@@ -1024,7 +1024,7 @@ class PersistenceManager:
         return False
 
     def live_today_seconds(self, start_time_iso: str, duration_seconds: int) -> int:
-        """Parcela de uma sessão ainda ativa pertencente ao dia local atual."""
+        """Part of a running session that belongs to the current local day."""
         return sum(
             seconds
             for work_date, seconds in _split_daily_seconds(
@@ -1036,7 +1036,7 @@ class PersistenceManager:
     def live_current_week_seconds(
         self, start_time_iso: str, duration_seconds: int
     ) -> int:
-        """Parcela de uma sessão ativa pertencente à semana local atual."""
+        """Part of a running session that belongs to the current local week."""
         today = date.today()
         week_start = (today - timedelta(days=today.weekday())).isoformat()
         return sum(

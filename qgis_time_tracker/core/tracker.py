@@ -172,7 +172,7 @@ class TimeTracker(QObject):
             self.start()
 
     def on_project_saved(self, new_path: str, project_name: str = None):
-        """Atualiza o projeto após salvar, sem transferir histórico em Salvar como."""
+        """Follow the saved project; Save As does not move the existing history."""
         new_path = normalize_project_path(new_path)
         if not new_path or new_path == self._project_key:
             return
